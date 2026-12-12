@@ -32,6 +32,9 @@ export function makeWaliImports({ memory, kernel, syscall, log }) {
     // fit in the low 32 bits after asIntN.
     const n = (x) => (typeof x === 'bigint' ? Number(B.asIntN(64, x)) : x);
     const i32 = (x) => n(x) | 0;
+    // Guest pointers and sizes the bridge itself uses as typed-array/DataView
+    // indices: unsigned, or anything at or above 2 GiB goes negative.
+    const u32 = (x) => n(x) >>> 0;
     const big = (x) => (typeof x === 'bigint' ? B.asIntN(64, x) : B(x | 0));
     const R = (r) => B(r | 0);                         // i32 result -> i64
     const sc = (nr, ...a) => syscall(nr, ...[0, 1, 2, 3, 4, 5].map((k) => i32(a[k] === undefined ? 0 : a[k])));
@@ -309,26 +312,26 @@ export function makeWaliImports({ memory, kernel, syscall, log }) {
         SYS_accept: (s, a, l) => R(sc(242, s, a, l, 0)),
         SYS_select: (nfds, rd, wr, ex, tv) => {
             let ts = 0;
-            if (tv) { ts = scratch(16); const d = dv(); d.setBigInt64(ts, d.getBigInt64(tv, true), true); d.setBigInt64(ts + 8, d.getBigInt64(tv + 8, true) * 1000n, true); }
+            if (tv) { tv = u32(tv); ts = scratch(16); const d = dv(); d.setBigInt64(ts, d.getBigInt64(tv, true), true); d.setBigInt64(ts + 8, d.getBigInt64(tv + 8, true) * 1000n, true); }
             return R(sc(413, nfds, rd, wr, ex, ts, 0));
         },
         SYS_nanosleep: (req, rem) => R(sc(407, 0, 0, req, rem)),
         SYS_pause: () => R(sc(414, 0, 0, 0, 0, 8)),               // ppoll(NULL) until a signal
         SYS_poll: (fds, nfds, ms) => R(poll(fds, nfds, i32(ms))),
-        SYS_pselect6: (...a) => R(pselect6(...a)),
-        SYS_gettimeofday: (tv, tz) => R(gettimeofday(i32(tv), tz)),
+        SYS_pselect6: (nfds, rd, wr, ex, ts, sig6) => R(pselect6(nfds, rd, wr, ex, ts, u32(sig6))),
+        SYS_gettimeofday: (tv, tz) => R(gettimeofday(u32(tv), tz)),
         // stat family via statx
-        SYS_stat: (path, st) => R(doStat(AT_FDCWD, path, i32(st), 0)),
-        SYS_lstat: (path, st) => R(doStat(AT_FDCWD, path, i32(st), AT_SYMLINK_NOFOLLOW)),
-        SYS_fstat: (fd, st) => R(doStat(fd, EMPTY_STR, i32(st), AT_EMPTY_PATH)),
-        SYS_newfstatat: (dirfd, path, st, flags) => R(doStat(dirfd, path, i32(st), i32(flags))),
+        SYS_stat: (path, st) => R(doStat(AT_FDCWD, path, u32(st), 0)),
+        SYS_lstat: (path, st) => R(doStat(AT_FDCWD, path, u32(st), AT_SYMLINK_NOFOLLOW)),
+        SYS_fstat: (fd, st) => R(doStat(fd, EMPTY_STR, u32(st), AT_EMPTY_PATH)),
+        SYS_newfstatat: (dirfd, path, st, flags) => R(doStat(dirfd, path, u32(st), i32(flags))),
         // signals, seeking, limits
-        SYS_rt_sigaction: (sig, act, oact, size) => R(sigaction(i32(sig), i32(act), i32(oact), i32(size))),
+        SYS_rt_sigaction: (sig, act, oact, size) => R(sigaction(i32(sig), u32(act), u32(oact), i32(size))),
         SYS_lseek: (fd, off, whence) => lseek(fd, off, whence),
         SYS_getrlimit: (res, rl) => R(getrlimit(res, rl)),
         SYS_setrlimit: (res, rl) => R(setrlimit(res, rl)),
-        SYS_wait4: (pid, st, opt, ru) => R(wait4(pid, st, opt, i32(ru))),
-        SYS_getrusage: (who, ru) => R(getrusage(who, i32(ru))),
+        SYS_wait4: (pid, st, opt, ru) => R(wait4(pid, st, opt, u32(ru))),
+        SYS_getrusage: (who, ru) => R(getrusage(who, u32(ru))),
         // memory (host-side)
         SYS_mmap: (addr, len, prot, flags, fd, off) => R(host_mmap(addr, len, prot, flags, fd, off)),
         SYS_munmap: (addr, len) => R(host_munmap(addr, len)),
@@ -336,10 +339,11 @@ export function makeWaliImports({ memory, kernel, syscall, log }) {
         // page (mprotect) and allocator hints (madvise) just succeed.
         SYS_mprotect: () => R(0), SYS_madvise: () => R(0), SYS_msync: (addr, len) => R(host_msync(addr, len)),
         SYS_mremap: (old, oldLen, newLen, flags) => {   // grow + copy (MREMAP_MAYMOVE)
-            const b = grow(i32(newLen) >>> 0);
+            const src = u32(old), oldN = u32(oldLen), newN = u32(newLen);
+            const b = grow(newN);
             if (b < 0) return R(b);
-            u8().copyWithin(b, i32(old), i32(old) + Math.min(i32(oldLen) >>> 0, i32(newLen) >>> 0));
-            release(i32(old), i32(oldLen) >>> 0);
+            u8().copyWithin(b, src, src + Math.min(oldN, newN));
+            release(src, oldN);
             return R(b);
         },
         SYS_brk: (addr) => R(host_brk(addr)),
@@ -364,8 +368,8 @@ export function makeWaliImports({ memory, kernel, syscall, log }) {
         longjmp: (env, val) => { dbg('wali: longjmp(' + i32(val) + ') unsupported'); sc(94, 134); },
         __cl_get_argc: () => loadArgs().argv.length,
         __cl_get_argv_len: (i) => new TextEncoder().encode(loadArgs().argv[i32(i)] || '').length,
-        __cl_copy_argv: (buf, i) => { const s = loadArgs().argv[i32(i)] || ''; const b = new TextEncoder().encode(s); u8().set(b, i32(buf)); u8()[i32(buf) + b.length] = 0; return b.length; },
-        __get_init_envfile: (buf, size) => { const f = writeEnvFile(); if (!f) return 0; return putStr(i32(buf), f, i32(size)); },
+        __cl_copy_argv: (buf, i) => { const s = loadArgs().argv[i32(i)] || ''; const b = new TextEncoder().encode(s); u8().set(b, u32(buf)); u8()[u32(buf) + b.length] = 0; return b.length; },
+        __get_init_envfile: (buf, size) => { const f = writeEnvFile(); if (!f) return 0; return putStr(u32(buf), f, u32(size)); },
         // threads (wali-musl pthread_impl.h / pthread_create.c): the host must
         // run `start_fn(tid, args)` on a new thread sharing this memory and
         // return the tid. That is this kernel's clone(fn, arg, flags, ...) —
