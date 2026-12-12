@@ -285,8 +285,8 @@ const NR_WASM_GET_ARGS = 245;
         const sc = acquireForkScratch(context.memory);
         bufPtr = sc.bufPtr; retPtr = arg1 >>> 0;
         const h = new Int32Array(context.memory.buffer);
-        h[bufPtr >> 2] = bufPtr + 8;
-        h[(bufPtr >> 2) + 1] = bufPtr + sc.size;
+        h[bufPtr >>> 2] = bufPtr + 8;
+        h[(bufPtr >>> 2) + 1] = bufPtr + sc.size;
       }
       pendingFork = { bufPtr, retPtr, sp: (spGlobal()?.value ?? 0) >>> 0, vfork: nr === NR_WASM_VFORK };
       console.debug("[fork] " + (self.name || "?") + " unwind buf=0x" + bufPtr.toString(16) + " ret=0x" + retPtr.toString(16) + (arg2 === WASM_FORK_MAGIC ? " dyn" : " legacy") + " sp=" + sp());
@@ -295,7 +295,7 @@ const NR_WASM_GET_ARGS = 245;
     }
     if (state === 2) {
       a.asyncify_stop_rewind();
-      const rv = new Int32Array(context.memory.buffer)[(arg1 >>> 0) >> 2];
+      const rv = new Int32Array(context.memory.buffer)[(arg1 >>> 0) >>> 2];
       console.debug("[fork] " + (self.name || "?") + " rewound, fork() returns " + rv + " sp=" + sp());
       return rv;
     }
@@ -318,8 +318,8 @@ const NR_WASM_GET_ARGS = 245;
     if (state === 0) {
       const sc = acquireForkScratch(context.memory);
       const h = new Int32Array(context.memory.buffer);
-      h[sc.bufPtr >> 2] = sc.bufPtr + 8;
-      h[(sc.bufPtr >> 2) + 1] = sc.bufPtr + sc.size;
+      h[sc.bufPtr >>> 2] = sc.bufPtr + 8;
+      h[(sc.bufPtr >>> 2) + 1] = sc.bufPtr + sc.size;
       rawForkRetPtr = sc.retPtr;
       pendingFork = { bufPtr: sc.bufPtr, retPtr: sc.retPtr, sp: (spGlobal()?.value ?? 0) >>> 0, vfork: false };
       console.debug("[fork] " + (self.name || "?") + " old-ABI clone(SIGCHLD) unwind buf=0x" + sc.bufPtr.toString(16) + " sp=" + sp());
@@ -330,7 +330,7 @@ const NR_WASM_GET_ARGS = 245;
       const retPtr = rawForkRetPtr;
       rawForkRetPtr = null;
       a.asyncify_stop_rewind();
-      const rv = new Int32Array(context.memory.buffer)[retPtr >> 2];
+      const rv = new Int32Array(context.memory.buffer)[retPtr >>> 2];
       console.debug("[fork] " + (self.name || "?") + " old-ABI rewound, fork() returns " + rv);
       return rv;
     }
@@ -621,7 +621,7 @@ const NR_WASM_GET_ARGS = 245;
               {
                 // Asyncify buffer header: [cursor, end]; the data starts at +8.
                 const h = new Int32Array(context.memory.buffer);
-                const cursor = h[fork.bufPtr >> 2], end = h[(fork.bufPtr >> 2) + 1];
+                const cursor = h[fork.bufPtr >>> 2], end = h[(fork.bufPtr >>> 2) + 1];
                 console.debug("[fork] " + (self.name || "?") + " unwound: asyncify used=" + (cursor - (fork.bufPtr + 8)) +
                   " capacity=" + (end - (fork.bufPtr + 8)) + " bytes, mem pages=" + (context.memory.buffer.byteLength >> 16));
               }
@@ -636,7 +636,7 @@ const NR_WASM_GET_ARGS = 245;
               } finally {
                 set_pending_child_fork(null);
               }
-              new Int32Array(context.memory.buffer)[fork.retPtr >> 2] = pid;
+              new Int32Array(context.memory.buffer)[fork.retPtr >>> 2] = pid;
               console.debug("[fork] " + (self.name || "?") + " clone -> " + pid + ", rewinding parent sp=" + sp());
               a.asyncify_start_rewind!(fork.bufPtr);
               call_entry = waliThreadEntry ? waliThreadRun : call_start; // re-enter the same chain to rewind
@@ -667,7 +667,7 @@ const NR_WASM_GET_ARGS = 245;
             assert(instance && context);
             const a = asyncify();
             assert(a?.asyncify_start_rewind, "fork child without asyncify exports");
-            new Int32Array(context.memory.buffer)[rw.retPtr >> 2] = 0; // fork() returns 0 in the child
+            new Int32Array(context.memory.buffer)[rw.retPtr >>> 2] = 0; // fork() returns 0 in the child
             const g = spGlobal();
             if (g && rw.sp) g.value = rw.sp;
             console.debug("[fork] " + (self.name || "?") + " child rewinding buf=0x" + rw.bufPtr.toString(16) + " sp=" + sp() + (g ? " (restored)" : " (no __stack_pointer export!)"));
