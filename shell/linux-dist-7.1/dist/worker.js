@@ -412,6 +412,7 @@ function makeWaliImports({ memory, kernel, syscall, log }) {
   });
   const n = (x) => typeof x === "bigint" ? Number(B.asIntN(64, x)) : x;
   const i32 = (x) => n(x) | 0;
+  const u32 = (x) => n(x) >>> 0;
   const big = (x) => typeof x === "bigint" ? B.asIntN(64, x) : B(x | 0);
   const R = (r) => B(r | 0);
   const sc = (nr, ...a) => syscall(nr, ...[0, 1, 2, 3, 4, 5].map((k) => i32(a[k] === void 0 ? 0 : a[k])));
@@ -810,6 +811,7 @@ function makeWaliImports({ memory, kernel, syscall, log }) {
     SYS_select: (nfds, rd, wr, ex, tv) => {
       let ts = 0;
       if (tv) {
+        tv = u32(tv);
         ts = scratch(16);
         const d = dv();
         d.setBigInt64(ts, d.getBigInt64(tv, true), true);
@@ -821,20 +823,20 @@ function makeWaliImports({ memory, kernel, syscall, log }) {
     SYS_pause: () => R(sc(414, 0, 0, 0, 0, 8)),
     // ppoll(NULL) until a signal
     SYS_poll: (fds, nfds, ms) => R(poll(fds, nfds, i32(ms))),
-    SYS_pselect6: (...a) => R(pselect6(...a)),
-    SYS_gettimeofday: (tv, tz) => R(gettimeofday(i32(tv), tz)),
+    SYS_pselect6: (nfds, rd, wr, ex, ts, sig6) => R(pselect6(nfds, rd, wr, ex, ts, u32(sig6))),
+    SYS_gettimeofday: (tv, tz) => R(gettimeofday(u32(tv), tz)),
     // stat family via statx
-    SYS_stat: (path, st) => R(doStat(AT_FDCWD, path, i32(st), 0)),
-    SYS_lstat: (path, st) => R(doStat(AT_FDCWD, path, i32(st), AT_SYMLINK_NOFOLLOW)),
-    SYS_fstat: (fd, st) => R(doStat(fd, EMPTY_STR, i32(st), AT_EMPTY_PATH)),
-    SYS_newfstatat: (dirfd, path, st, flags) => R(doStat(dirfd, path, i32(st), i32(flags))),
+    SYS_stat: (path, st) => R(doStat(AT_FDCWD, path, u32(st), 0)),
+    SYS_lstat: (path, st) => R(doStat(AT_FDCWD, path, u32(st), AT_SYMLINK_NOFOLLOW)),
+    SYS_fstat: (fd, st) => R(doStat(fd, EMPTY_STR, u32(st), AT_EMPTY_PATH)),
+    SYS_newfstatat: (dirfd, path, st, flags) => R(doStat(dirfd, path, u32(st), i32(flags))),
     // signals, seeking, limits
-    SYS_rt_sigaction: (sig, act, oact, size) => R(sigaction(i32(sig), i32(act), i32(oact), i32(size))),
+    SYS_rt_sigaction: (sig, act, oact, size) => R(sigaction(i32(sig), u32(act), u32(oact), i32(size))),
     SYS_lseek: (fd, off, whence) => lseek(fd, off, whence),
     SYS_getrlimit: (res, rl) => R(getrlimit(res, rl)),
     SYS_setrlimit: (res, rl) => R(setrlimit(res, rl)),
-    SYS_wait4: (pid, st, opt, ru) => R(wait4(pid, st, opt, i32(ru))),
-    SYS_getrusage: (who, ru) => R(getrusage(who, i32(ru))),
+    SYS_wait4: (pid, st, opt, ru) => R(wait4(pid, st, opt, u32(ru))),
+    SYS_getrusage: (who, ru) => R(getrusage(who, u32(ru))),
     // memory (host-side)
     SYS_mmap: (addr, len, prot, flags, fd, off) => R(host_mmap(addr, len, prot, flags, fd, off)),
     SYS_munmap: (addr, len) => R(host_munmap(addr, len)),
@@ -844,10 +846,11 @@ function makeWaliImports({ memory, kernel, syscall, log }) {
     SYS_madvise: () => R(0),
     SYS_msync: (addr, len) => R(host_msync(addr, len)),
     SYS_mremap: (old, oldLen, newLen, flags) => {
-      const b = grow(i32(newLen) >>> 0);
+      const src = u32(old), oldN = u32(oldLen), newN = u32(newLen);
+      const b = grow(newN);
       if (b < 0) return R(b);
-      u8().copyWithin(b, i32(old), i32(old) + Math.min(i32(oldLen) >>> 0, i32(newLen) >>> 0));
-      release(i32(old), i32(oldLen) >>> 0);
+      u8().copyWithin(b, src, src + Math.min(oldN, newN));
+      release(src, oldN);
       return R(b);
     },
     SYS_brk: (addr) => R(host_brk(addr)),
@@ -884,14 +887,14 @@ function makeWaliImports({ memory, kernel, syscall, log }) {
     __cl_copy_argv: (buf, i) => {
       const s = loadArgs().argv[i32(i)] || "";
       const b = new TextEncoder().encode(s);
-      u8().set(b, i32(buf));
-      u8()[i32(buf) + b.length] = 0;
+      u8().set(b, u32(buf));
+      u8()[u32(buf) + b.length] = 0;
       return b.length;
     },
     __get_init_envfile: (buf, size) => {
       const f = writeEnvFile();
       if (!f) return 0;
-      return putStr(i32(buf), f, i32(size));
+      return putStr(u32(buf), f, u32(size));
     },
     // threads (wali-musl pthread_impl.h / pthread_create.c): the host must
     // run `start_fn(tid, args)` on a new thread sharing this memory and
