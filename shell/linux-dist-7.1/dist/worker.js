@@ -1853,6 +1853,12 @@ var SIGCHLD = 17;
 var CLONE_VFORK = 16384;
 var CLONE_VM = 256;
 var EOPNOTSUPP = 95;
+var NR_TKILL = 130;
+var NR_RT_SIGACTION = 134;
+var NR_RT_SIGPROCMASK = 135;
+var NR_GETTID = 178;
+var SIG_UNBLOCK = 1;
+var SIGSEGV = 11;
 var FORK_SCRATCH_BYTES = 4 * 1024 * 1024;
 var NR_LOT_WASM_LOAD = 10001;
 var LOT_WASM_LOAD_MAX = 64 * 1024 * 1024;
@@ -1993,6 +1999,23 @@ function user_imports({
     } finally {
       set_force_child_copy(false);
     }
+  }
+  function raise_fatal_segv() {
+    if (!context || !instance) return;
+    const { memory } = context;
+    let scratch;
+    try {
+      scratch = memory.grow(1) * 65536;
+    } catch {
+      scratch = memory.buffer.byteLength - 32;
+    }
+    const bytes = new DataView(memory.buffer, scratch, 32);
+    for (let i = 0; i < 32; i += 4) bytes.setUint32(i, 0, true);
+    bytes.setUint32(16, 1 << SIGSEGV - 1, true);
+    const { syscall } = get_kernel_instance().exports;
+    syscall(NR_RT_SIGACTION, SIGSEGV, scratch, 0, 8, 0, 0);
+    syscall(NR_RT_SIGPROCMASK, SIG_UNBLOCK, scratch + 16, 0, 8, 0, 0);
+    syscall(NR_TKILL, syscall(NR_GETTID, 0, 0, 0, 0, 0, 0), SIGSEGV, 0, 0, 0, 0);
   }
   function raw_clone_fork() {
     const a = asyncify();
@@ -2253,6 +2276,7 @@ function user_imports({
               "\n" + String(error?.stack ?? "").slice(0, 3e3),
               "| asyncify_state=" + (asyncify()?.asyncify_get_state?.() ?? "n/a") + " pendingFork=" + !!pendingFork + " forkRewind=" + !!forkRewind
             );
+            raise_fatal_segv();
             return;
           }
         }
