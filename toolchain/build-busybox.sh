@@ -35,10 +35,15 @@ patch -p1 < "$REPO_ROOT/toolchain/patches/busybox-hush-nommu-pipe-next-infd.patc
 
 # the derivation's PATH, with its GNU sed/coreutils ahead of the host's
 export PATH="$CLANG_BIN:$MAKE_BIN:$LLD_BIN:$LLVM_BIN:$COMPAT_BIN:/usr/bin:/bin"   # host last: cmp, diff (stdenv's diffutils)
+# mallocng cannot free/realloc its >128 KB blocks here (no mmap): every applet's
+# usage text (bunzip2 of the packed messages), bzip2 and large sorts trapped
+# (issue #21). Link the sbrk-only dlmalloc before -lc, like the packages do.
+"$CLANG_BIN/clang" --target=wasm32-unknown-linux-musl --sysroot="$SYSROOT" -O2 -w -matomics -mbulk-memory \
+  -c "$REPO_ROOT/sysroot/wasm_dlmalloc.c" -o "$WORK/wasm_dlmalloc.o"
 NCPU="$(/usr/sbin/sysctl -n hw.logicalcpu 2>/dev/null || nproc)"
 mk() {
   make -j"$NCPU" ARCH=wasm32 HOSTCC="$HOSTCC" CC="$CLANG_BIN/clang" \
-    CFLAGS_busybox="-Wl,--import-memory -Wl,--max-memory=4294967296 -Wl,--shared-memory -Wl,--export-table" "$@"
+    CFLAGS_busybox="-Wl,--import-memory -Wl,--max-memory=4294967296 -Wl,--shared-memory -Wl,--export-table $WORK/wasm_dlmalloc.o" "$@"
 }
 config() {
   sed -i "/CONFIG_$1=/d" .config
