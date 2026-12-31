@@ -20,7 +20,7 @@ URL params:
 
 | File | Size | Origin | Purpose |
 |------|------|--------|---------|
-| `libv86.js` | 0.3 MB | copy.sh/v86 | v86 emulator JS |
+| `libv86.js` | 0.3 MB | copy.sh/v86, patched | v86 emulator JS. Local patches: 9P attach uid, `filesystem.virtio_legacy` (see `init_legacy`); reapply them when updating |
 | `v86.wasm` | 1.4 MB | copy.sh/v86 | v86 CPU WASM core |
 | `seabios.bin` | 128 KB | copy.sh/v86 | BIOS |
 | `vgabios.bin` | 36 KB | copy.sh/v86 | VGA BIOS |
