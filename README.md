@@ -127,7 +127,40 @@ After a regular clone, run `git lfs pull` to fetch them.
 
 ## License
 
-Components carry their upstream licenses:
+Copyright (c) 2026 kilian-ai and LinuxOnTab contributors.
+
+LinuxOnTab's own code is **GPL-2.0-or-later** ([`LICENSE`](LICENSE)) unless
+listed below or a file says otherwise. That covers xtiny, librfb, the guest
+tools, the build scripts and the backend services.
+
+The page code is **MIT** ([`LICENSE-MIT`](LICENSE-MIT)), so it can be embedded
+anywhere:
+- `index.html`, `pip-shell.html`, `wf-sw.js` and `viewer/`
+- `shell/`: `index.html`, `wasm.html`, `console.html`, `wisp-transport.js`,
+  `sw-guest-proxy.js`, `coi-serviceworker.js` and `wf-live/bridge.js`
+- `shell/linux-dist-7.1/`: `harness.html` and LinuxOnTab's additions to the
+  page runtime, including `src/lot/`
+- `local/dev-sync/`
+
+These two licenses do not cover:
+- **Contributions awaiting confirmation**: those by Dirk Louwers
+  ([#23](https://github.com/kilian-ai/linuxontab/pull/23)) and Moses Narrow
+  ([#5](https://github.com/kilian-ai/linuxontab/pull/5),
+  [#6](https://github.com/kilian-ai/linuxontab/pull/6),
+  [#15](https://github.com/kilian-ai/linuxontab/pull/15)), in the page runtimes,
+  `shell/wasm.html` and `shell/wisp-transport.js`. They predate these licenses
+  and aren't covered until their authors agree.
+- **Spiel / WebFuse** (`rootfs/opt/webfuse/`, `rootfs/opt/frontend/`,
+  `shell/wf-live/index.html` and `assets/`, and the `spiel` packages), a
+  separate project; no license is granted for it here.
+- **Third-party software**, which keeps its own license. This includes the
+  ported packages, prebuilt binaries, toolchain sysroots and everything else
+  bundled in `rootfs/`, `packages/` and `toolchain/`. Patches to other projects
+  are under the license of the project they patch.
+
+New contributions: see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+Third-party components include:
 - Linux kernel (`GPL-2.0 WITH Linux-syscall-note`), compiled to WebAssembly.
   Corresponding source: https://github.com/kilian-ai/linux (a fork of
   [tombl/linux](https://github.com/tombl/linux)); every shipped binary embeds
@@ -147,3 +180,8 @@ Components carry their upstream licenses:
 - v86 (BSD 2-Clause) — copy.sh
 - xterm.js (MIT) — Microsoft / xterm contributors
 - Alpine Linux ISOs — Alpine Linux project
+- `xtiny_font.h` (GPL-2.0) — the Linux kernel's 8x16 console font. Built xtiny
+  binaries include it, so they are GPL-2.0-only as a whole.
+- `librfb_font.h` (SIL OFL 1.1) — Inter, The Inter Project Authors
+- `sysroot/dlmalloc.c` (permissive, see the file) — Doug Lea
+- `stb_image_write.h` (public domain) — Sean Barrett
