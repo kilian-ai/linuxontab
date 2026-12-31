@@ -81,6 +81,7 @@ const NR_CLONE = 220;
 const SIGCHLD = 17;
 const CLONE_VFORK = 0x4000;
 const CLONE_VM = 0x100;
+const EOPNOTSUPP = 95;
 const FORK_SCRATCH_BYTES = 4 * 1024 * 1024; // legacy binaries without their own buffer
 
 // LinuxOnTab runtime code loading (#14): syscall(NR_LOT_WASM_LOAD, ptr, len)
@@ -170,6 +171,7 @@ function user_imports({
   parent_user: parent,
   fork_rewind = null,
   set_pending_child_fork,
+  set_force_child_copy,
 }: {
   kernel_memory: WebAssembly.Memory;
   get_kernel_instance: () => Instance;
@@ -177,6 +179,8 @@ function user_imports({
   fork_rewind?: ForkRewind | null;
   /** Hands the next spawned child its ForkRewind (parent side of a fork). */
   set_pending_child_fork: (fork: ForkRewind | null) => void;
+  /** Makes the next user child get a private memory copy even for CLONE_VM. */
+  set_force_child_copy: (force: boolean) => void;
 }): {
   context: UserContext | null;
   prepare(): void;
@@ -302,6 +306,32 @@ const NR_WASM_GET_ARGS = 245;
     return -38;
   }
 
+  // clone() whose child must own a private copy of the user memory (fork, and
+  // vfork from binaries whose child would run on the parent's stack). The
+  // kernel refuses a copying clone with EOPNOTSUPP while other tasks share the
+  // mm, because it cannot stop them during the snapshot. fork() in a threaded
+  // process is legal, though: the child has only the calling thread and may
+  // only use async-signal-safe code before execve, so data other threads were
+  // changing mid-copy doesn't matter. cargo and rustc always spawn that way.
+  // So on a refusal, share the kernel's mm (CLONE_VM) and copy the wasm memory
+  // here on the host. The mm is only the kernel's bookkeeping; user accesses
+  // go through each worker's own memory. The child gets its own mm at execve.
+  // Until then its private futexes share keys with the parent's, so a child
+  // that never execs should not wait on futexes; spawn never does.
+  function clone_with_copy(
+    fn: number, arg: number, flags: number, arg3: number, arg4: number, arg5: number,
+  ): number {
+    const { syscall } = get_kernel_instance().exports;
+    const ret = syscall(NR_CLONE, fn, arg, flags & ~CLONE_VM, arg3, arg4, arg5);
+    if (ret !== -EOPNOTSUPP) return ret;
+    set_force_child_copy(true);
+    try {
+      return syscall(NR_CLONE, fn, arg, flags | CLONE_VM, arg3, arg4, arg5);
+    } finally {
+      set_force_child_copy(false);
+    }
+  }
+
   // fork() in binaries built against the pre-7.1 sysroot (e.g. sshd-session):
   // musl calls syscall(SYS_clone, SIGCHLD, 0), with the flags in the FIRST
   // argument. The 7.1 wasm clone takes (fn, arg, flags, ...), so the kernel
@@ -399,13 +429,13 @@ const NR_WASM_GET_ARGS = 245;
       // __stack_pointer to relocate the child, so give it its own copy of the
       // memory, as the 6.1 host did: drop CLONE_VM, keep the vfork wait.
       // Binaries whose __clone moves the child onto its own stack export
-      // __lot_clone_sets_sp and keep the real shared-memory vfork (the kernel
-      // refuses a copying clone while other threads share the mm).
-      if (nr === NR_CLONE && (arg2 & CLONE_VFORK) && (arg2 & CLONE_VM) && asyncify()?.asyncify_get_state && !(instance?.exports as any)?.__lot_clone_sets_sp) {
-        arg2 &= ~CLONE_VM;
-      }
+      // __lot_clone_sets_sp and keep the real shared-memory vfork.
+      const copying_vfork = nr === NR_CLONE && (arg2 & CLONE_VFORK) && (arg2 & CLONE_VM) &&
+        asyncify()?.asyncify_get_state && !(instance?.exports as any)?.__lot_clone_sets_sp;
       const original_instance = instance;
-      const ret = kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
+      const ret = copying_vfork
+        ? clone_with_copy(arg0, arg1, arg2, arg3, arg4, arg5)
+        : kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
       if (instance !== original_instance) {
         call_entry = call_start;
         throw HALT_USER;
@@ -631,8 +661,7 @@ const NR_WASM_GET_ARGS = 245;
               set_pending_child_fork({ bufPtr: fork.bufPtr, retPtr: fork.retPtr, sp: fork.sp, entry: waliThreadEntry });
               let pid: number;
               try {
-                pid = get_kernel_instance().exports.syscall(
-                  NR_CLONE, 0, 0, SIGCHLD | (fork.vfork ? CLONE_VFORK : 0), 0, 0, 0);
+                pid = clone_with_copy(0, 0, SIGCHLD | (fork.vfork ? CLONE_VFORK : 0), 0, 0, 0);
               } finally {
                 set_pending_child_fork(null);
               }
@@ -907,12 +936,14 @@ function start({
   }
 
   let pending_child_fork: ForkRewind | null = null;
+  let force_child_copy = false;
   const user = user_imports({
     kernel_memory: memory,
     get_kernel_instance: () => instance,
     parent_user: user_context,
     fork_rewind: fork ?? null,
     set_pending_child_fork: (f) => { pending_child_fork = f; },
+    set_force_child_copy: (force) => { force_child_copy = force; },
   });
 
   const imports = {
@@ -926,6 +957,7 @@ function start({
       is_worker: true,
       memory,
       spawn_worker(fn, arg, name, user, copy_user_memory) {
+        if (user && force_child_copy) copy_user_memory = true; // see clone_with_copy
         const direct = new MessageChannel();
         postMessage(
           {
