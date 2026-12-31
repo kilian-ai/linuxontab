@@ -82,6 +82,12 @@ const SIGCHLD = 17;
 const CLONE_VFORK = 0x4000;
 const CLONE_VM = 0x100;
 const EOPNOTSUPP = 95;
+const NR_TKILL = 130;
+const NR_RT_SIGACTION = 134;
+const NR_RT_SIGPROCMASK = 135;
+const NR_GETTID = 178;
+const SIG_UNBLOCK = 1;
+const SIGSEGV = 11;
 const FORK_SCRATCH_BYTES = 4 * 1024 * 1024; // legacy binaries without their own buffer
 
 // LinuxOnTab runtime code loading (#14): syscall(NR_LOT_WASM_LOAD, ptr, len)
@@ -330,6 +336,36 @@ const NR_WASM_GET_ARGS = 245;
     } finally {
       set_force_child_copy(false);
     }
+  }
+
+  // A wasm trap is this platform's fatal fault, and on Linux a fatal fault in
+  // any thread kills the whole process. When call() returns after a trap, the
+  // kernel only does do_exit(SIGSEGV), which ends this one task: the other
+  // threads stay, usually asleep in join(), and the parent waits forever
+  // (issue #24). So raise a real SIGSEGV first, as the kernel's force_sig()
+  // would: default action and unblocked, because the program's own handler
+  // cannot repair a trap (the wasm stack is gone) and must not swallow it.
+  // The signal is delivered on return from tkill, which then never returns.
+  // If it does return (PID 1 ignores default-action signals), the caller
+  // falls back to the kernel's do_exit.
+  function raise_fatal_segv(): void {
+    if (!context || !instance) return;
+    const { memory } = context;
+    let scratch: number;
+    try {
+      scratch = memory.grow(1) * 0x10000;
+    } catch {
+      // At the memory limit: the process is dying, so reuse its last bytes.
+      scratch = memory.buffer.byteLength - 32;
+    }
+    // struct sigaction { handler = SIG_DFL, flags = 0, mask = 0 }, then a sigset_t.
+    const bytes = new DataView(memory.buffer, scratch, 32);
+    for (let i = 0; i < 32; i += 4) bytes.setUint32(i, 0, true);
+    bytes.setUint32(16, 1 << (SIGSEGV - 1), true);
+    const { syscall } = get_kernel_instance().exports;
+    syscall(NR_RT_SIGACTION, SIGSEGV, scratch, 0, 8, 0, 0);
+    syscall(NR_RT_SIGPROCMASK, SIG_UNBLOCK, scratch + 16, 0, 8, 0, 0);
+    syscall(NR_TKILL, syscall(NR_GETTID, 0, 0, 0, 0, 0, 0), SIGSEGV, 0, 0, 0, 0);
   }
 
   // fork() in binaries built against the pre-7.1 sysroot (e.g. sshd-session):
@@ -674,6 +710,7 @@ const NR_WASM_GET_ARGS = 245;
             console.error("error running user module in " + (self.name || "?") + ":", error,
               "\n" + String((error as Error)?.stack ?? "").slice(0, 3000),
               "| asyncify_state=" + (asyncify()?.asyncify_get_state?.() ?? "n/a") + " pendingFork=" + !!pendingFork + " forkRewind=" + !!forkRewind);
+            raise_fatal_segv();
             return;
           }
         }
