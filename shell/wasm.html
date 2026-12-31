@@ -3802,6 +3802,55 @@ async function doBoat() {
   }
   try { fetch('/log', { method: 'POST', body: '[boot] __slirp ready' }).catch(()=>{}); } catch(_) {}
 
+  // GET url as one body that survives the connection ending early. A long
+  // response from the image Functions can stop short at the edge with no
+  // error (about 700 of 768 MiB after ~150 s), so a body that ends before
+  // Content-Length, or errors, is continued with Range: bytes=<got>- and
+  // If-Range: <ETag> (a new image mid-download gets a 200, which fails
+  // rather than mixing two images). A server without ranges, a length or an
+  // ETag gets the old behaviour: the short body surfaces as a short read.
+  const openResumable = async (url) => {
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok || !resp.body) return { resp, body: resp.body };
+    const len = +(resp.headers.get('content-length') || 0);
+    const etag = resp.headers.get('etag');
+    if (!(len > 0 && etag && resp.headers.get('accept-ranges') === 'bytes')) return { resp, body: resp.body };
+    let reader = resp.body.getReader(), got = 0, stuck = 0;
+    const body = new ReadableStream({
+      async pull(ctl) {
+        for (;;) {
+          let r;
+          try { r = await reader.read(); } catch (e) { r = { done: true, error: e }; }
+          if (!r.done) {
+            got += r.value.byteLength; stuck = 0;
+            ctl.enqueue(r.value);
+            return;
+          }
+          if (got === len) { ctl.close(); return; }
+          if (got > len || ++stuck > 5) {
+            ctl.error(r.error || new Error('short read ' + got + '/' + len + ' for ' + url));
+            return;
+          }
+          term.write(`\r\n\x1b[33m[boot] ${url.split('?')[0]} ended at ${fmtMB(got)} of ${fmtMB(len)}` +
+                     `${r.error ? ' (' + (r.error.message || r.error) + ')' : ''}, resuming\x1b[0m\r\n`);
+          if (stuck > 1) await new Promise((res) => setTimeout(res, 1000 * stuck));
+          try {
+            const rr = await fetch(url, { cache: 'no-store', headers: { range: 'bytes=' + got + '-', 'if-range': etag } });
+            const cr = /^bytes (\d+)-/.exec(rr.headers.get('content-range') || '');
+            if (rr.status !== 206 || !cr || +cr[1] !== got || !rr.body) {
+              try { rr.body && rr.body.cancel(); } catch (_) {}
+              ctl.error(new Error('cannot resume ' + url + ' at ' + got + ' (HTTP ' + rr.status + ')'));
+              return;
+            }
+            reader = rr.body.getReader();
+          } catch (_) { /* network down: counts as a stuck round, try again */ }
+        }
+      },
+      cancel(reason) { try { reader.cancel(reason); } catch (_) {} },
+    });
+    return { resp, body };
+  };
+
   // Loads a boot image via a LOCAL cache (Cache Storage): downloaded once, then
   // reused instantly on later boots — no more full re-download every boot.
   // Streams with a progress bar, verifies length + validateFn, and only caches a
@@ -3841,17 +3890,18 @@ async function doBoat() {
         const url = attempt === 1
           ? cacheKey
           : cacheKey + (cacheKey.includes('?') ? '&' : '?') + '_r=' + attempt + Date.now().toString(36);
-        const resp = await fetch(url, { cache: 'no-store' });
+        const { resp, body: raw } = await openResumable(url);
         if (!resp.ok) throw new Error('HTTP ' + resp.status + ' for ' + path);
         let total = +(resp.headers.get('content-length') || 0);
-        let body = resp.body;
+        let body = raw;
         // x-lot-encoding: gzip — the server sends a gzip stream of the image
         // (the big ?xdisk= images; see cloudflare/lib/r2image.js) and
-        // x-lot-size is the inflated length the checks below expect
+        // x-lot-size is the inflated length the checks below expect. Resumes
+        // happen below the inflater, so it sees one continuous gzip stream.
         if (resp.headers.get('x-lot-encoding') === 'gzip') {
           if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot inflate ' + path);
           total = +(resp.headers.get('x-lot-size') || 0);
-          body = resp.body.pipeThrough(new DecompressionStream('gzip'));
+          body = raw.pipeThrough(new DecompressionStream('gzip'));
         }
         let buf;
         if (total > 0 && body && body.getReader) {

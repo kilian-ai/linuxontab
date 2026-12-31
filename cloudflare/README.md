@@ -27,9 +27,12 @@ next.linuxontab.com                     (Cloudflare Pages project "linuxontab2")
   size). The Function in `functions/linux-dist/rootfs.ext4.js` reads the
   manifest and streams the parts back concatenated, on the *same origin* as the
   page — so `COEP: require-corp` is satisfied with no CORS/CORP setup.
-- **`shell/wasm.html` needs no edits** — it fetches `./linux-dist/rootfs.ext4`
-  and does one full GET; the Function answers with the reassembled 512 MiB file.
-  (Verified: the streamed bytes are sha256-identical to the local image.)
+- **`shell/wasm.html`** fetches `./linux-dist/rootfs.ext4` as one file; the
+  Function answers with the reassembled image (sha256-identical to the local
+  one), with Content-Length, single-range `Range`/`If-Range` and
+  `If-None-Match` → 304 (`lib/r2image.js`). A long response can end early at the
+  edge with no error, so the page's `openResumable()` checks the length and
+  continues with `Range: bytes=<got>-` instead of starting over.
 
 No S3 API token is needed anywhere — everything uses the same `wrangler login`
 you already do for `pages deploy`.
@@ -39,7 +42,7 @@ you already do for `pages deploy`.
 | File | Purpose |
 |------|---------|
 | `wrangler.jsonc` | Pages project name, output dir, R2 binding `ROOTFS` |
-| `functions/linux-dist/rootfs.ext4.js` | Streams rootfs.ext4 from R2 parts (manifest-driven; single-object + Range fast path kept) |
+| `functions/linux-dist/rootfs.ext4.js` | Streams rootfs.ext4 from R2 parts via `lib/r2image.js` (manifest-driven; Content-Length, Range, If-None-Match) |
 | `_headers` | COOP/COEP + cache rules (copied into `public/` at build) |
 | `build-publish.sh` | Assembles `./public` from `../shell` (excludes rootfs.ext4) |
 | `upload-rootfs.sh` | Splits rootfs.ext4 → uploads parts + manifest to R2 via wrangler |
@@ -101,8 +104,10 @@ curl -sI https://next.linuxontab.com/ | grep -i cross-origin
 #   → require-corp + same-origin  (else SharedArrayBuffer is blocked)
 
 # the reassembled image:
-curl -sI 'https://next.linuxontab.com/linux-dist/rootfs.ext4?cb=1' | grep -iE 'etag|content-length|x-rootfs-parts'
-#   → content-length: 536870912 · x-rootfs-parts: 21
+curl -sI 'https://next.linuxontab.com/linux-dist/rootfs.ext4?cb=1' | grep -iE 'content-type|etag|content-length|accept-ranges'
+#   → application/octet-stream · content-length: 805306368 · accept-ranges: bytes
+curl -s -r 805306000- -o /dev/null -w '%{http_code} %{size_download}\n' https://next.linuxontab.com/linux-dist/rootfs.ext4
+#   → 206 368
 ```
 
 Then open the site; in the console `crossOriginIsolated` must be `true`, and the

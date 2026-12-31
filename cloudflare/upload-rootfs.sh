@@ -164,15 +164,17 @@ done
 # which is how a browser decides whether its cached 512 MiB copy is stale
 # WITHOUT re-downloading it (see bootImageVersion() in shell/wasm.html).
 # Without a hash, a rebuilt image of identical size would look unchanged to
-# every returning visitor.
+# every returning visitor. partSize (split -b's cut) lets the Function map a
+# Range request onto the parts without a head() per request.
 SIZE=$(wc -c < "$SRC" | tr -d ' ')
 SHA=$(shasum -a 256 "$SRC" | awk '{print $1}')
+PSIZE=$((PART_MB * 1048576))
 KEYS=$(ls "$WORK"/"$IMAGE".part-* | sed 's#.*/##' | sed "s/^$IMAGE./\"$IMAGE.${SLOT}./; s/\$/\"/" | paste -sd, -)
 if [ -n "${GZIP:-}" ]; then
   CSIZE=$(wc -c < "$PARTSRC" | tr -d ' ')
-  printf '{"slot":"%s","parts":[%s],"size":%s,"sha256":"%s","encoding":"gzip","csize":%s}' "$SLOT" "$KEYS" "$SIZE" "$SHA" "$CSIZE" > "$WORK/manifest.json"
+  printf '{"slot":"%s","parts":[%s],"size":%s,"sha256":"%s","partSize":%s,"encoding":"gzip","csize":%s}' "$SLOT" "$KEYS" "$SIZE" "$SHA" "$PSIZE" "$CSIZE" > "$WORK/manifest.json"
 else
-  printf '{"slot":"%s","parts":[%s],"size":%s,"sha256":"%s"}' "$SLOT" "$KEYS" "$SIZE" "$SHA" > "$WORK/manifest.json"
+  printf '{"slot":"%s","parts":[%s],"size":%s,"sha256":"%s","partSize":%s}' "$SLOT" "$KEYS" "$SIZE" "$SHA" "$PSIZE" > "$WORK/manifest.json"
 fi
 # Pre-flip check: the manifest must be exactly what it was when we took the
 # lock, and the lock must still be ours. Otherwise another upload ran in the
