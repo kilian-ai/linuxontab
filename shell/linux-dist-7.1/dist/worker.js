@@ -1852,6 +1852,7 @@ var NR_CLONE = 220;
 var SIGCHLD = 17;
 var CLONE_VFORK = 16384;
 var CLONE_VM = 256;
+var EOPNOTSUPP = 95;
 var FORK_SCRATCH_BYTES = 4 * 1024 * 1024;
 var NR_LOT_WASM_LOAD = 10001;
 var LOT_WASM_LOAD_MAX = 64 * 1024 * 1024;
@@ -1880,7 +1881,8 @@ function user_imports({
   get_kernel_instance,
   parent_user: parent,
   fork_rewind = null,
-  set_pending_child_fork
+  set_pending_child_fork,
+  set_force_child_copy
 }) {
   const HALT_USER = uncatchable_halt("halt user");
   const NR_WASM_GET_ARGS = 245;
@@ -1981,6 +1983,17 @@ function user_imports({
     }
     return -38;
   }
+  function clone_with_copy(fn, arg, flags, arg3, arg4, arg5) {
+    const { syscall } = get_kernel_instance().exports;
+    const ret = syscall(NR_CLONE, fn, arg, flags & ~CLONE_VM, arg3, arg4, arg5);
+    if (ret !== -EOPNOTSUPP) return ret;
+    set_force_child_copy(true);
+    try {
+      return syscall(NR_CLONE, fn, arg, flags | CLONE_VM, arg3, arg4, arg5);
+    } finally {
+      set_force_child_copy(false);
+    }
+  }
   function raw_clone_fork() {
     const a = asyncify();
     assert(context);
@@ -2051,11 +2064,9 @@ function user_imports({
       if (nr === NR_WASM_FORK || nr === NR_WASM_VFORK) return fork_sentinel(nr, arg0, arg1, arg2);
       if (nr === NR_LOT_WASM_LOAD) return lot_wasm_load(arg0 >>> 0, arg1 >>> 0);
       if (nr === NR_CLONE && arg0 === SIGCHLD && arg1 === 0 && arg2 === 0 && asyncify()?.asyncify_get_state) return raw_clone_fork();
-      if (nr === NR_CLONE && arg2 & CLONE_VFORK && arg2 & CLONE_VM && asyncify()?.asyncify_get_state && !instance?.exports?.__lot_clone_sets_sp) {
-        arg2 &= ~CLONE_VM;
-      }
+      const copying_vfork = nr === NR_CLONE && arg2 & CLONE_VFORK && arg2 & CLONE_VM && asyncify()?.asyncify_get_state && !instance?.exports?.__lot_clone_sets_sp;
       const original_instance = instance;
-      const ret = kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
+      const ret = copying_vfork ? clone_with_copy(arg0, arg1, arg2, arg3, arg4, arg5) : kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
       if (instance !== original_instance) {
         call_entry = call_start;
         throw HALT_USER;
@@ -2226,15 +2237,7 @@ function user_imports({
               set_pending_child_fork({ bufPtr: fork.bufPtr, retPtr: fork.retPtr, sp: fork.sp, entry: waliThreadEntry });
               let pid;
               try {
-                pid = get_kernel_instance().exports.syscall(
-                  NR_CLONE,
-                  0,
-                  0,
-                  SIGCHLD | (fork.vfork ? CLONE_VFORK : 0),
-                  0,
-                  0,
-                  0
-                );
+                pid = clone_with_copy(0, 0, SIGCHLD | (fork.vfork ? CLONE_VFORK : 0), 0, 0, 0);
               } finally {
                 set_pending_child_fork(null);
               }
@@ -2469,6 +2472,7 @@ function start({
     }
   }
   let pending_child_fork = null;
+  let force_child_copy = false;
   const user = user_imports({
     kernel_memory: memory,
     get_kernel_instance: () => instance,
@@ -2476,6 +2480,9 @@ function start({
     fork_rewind: fork ?? null,
     set_pending_child_fork: (f) => {
       pending_child_fork = f;
+    },
+    set_force_child_copy: (force) => {
+      force_child_copy = force;
     }
   });
   const imports = {
@@ -2489,6 +2496,7 @@ function start({
       is_worker: true,
       memory,
       spawn_worker(fn2, arg2, name, user2, copy_user_memory) {
+        if (user2 && force_child_copy) copy_user_memory = true;
         const direct = new MessageChannel();
         postMessage(
           {
