@@ -666,6 +666,7 @@ class WispSlirp {
   #lastWispRx = 0;        // Date.now() of the last byte received over the WISP WS
   #lastWispTx = 0;        // Date.now() of the last byte sent over the WISP WS
   #watchdogTimer = null;  // periodic half-open-socket detector
+  #wispProbe = null;      // { id, t } liveness probe in flight (see #wispWatchdog)
   #wsDown = false;        // guards against double reconnect
   #wispVersion = 0;       // 0 until the session opens, then 1 or 2
   #wispUdp = false;       // the server's v2 INFO offered UDP streams
@@ -801,20 +802,40 @@ class WispSlirp {
   // Fires every 5 s. A healthy WISP link that has traffic in flight keeps
   // receiving *something* (peer data, or the relay's CONTINUE flow-control
   // frames). If we've been actively SENDING but have received nothing for a
-  // while, with connections still open, the socket is half-dead — recycle it.
+  // while, with connections still open, the socket may be half-dead.
   // A genuinely idle link never trips this (no recent TX), so idle-but-healthy
   // connections are left alone.
+  //
+  // "Sent, nothing back" alone is not proof, though: a UDP datagram to a host
+  // that never answers (NTP, STUN, discovery, DNS to a dead server) looks
+  // exactly like it while every TCP stream sits idle. Recycling on that killed
+  // the idle streams with it — a drip/keepalive connection idle ~45 s lost its
+  // next byte for good. So ask the relay first: CONNECT to 127.0.0.1:0, which
+  // every relay refuses at once (ours as blocked, others as refused). Any
+  // frame back proves the link; only silence for PROBE_MS recycles it.
   #wispWatchdog() {
     if (!this.#wsReady || this.#wsDown) return;
     const now = Date.now();
-    const STALL_MS = 15000;
+    const STALL_MS = 15000, PROBE_MS = 10000;
+    if (this.#wispProbe) {
+      const p = this.#wispProbe;
+      if (this.#lastWispRx >= p.t) {
+        this.#wispProbe = null;
+        if (this.#streams.has(p.id)) this.#wispClose(p.id);   // answered by other traffic
+        return;
+      }
+      if (now - p.t < PROBE_MS) return;
+      this.#wispProbe = null;
+      this.#handleWispDown('watchdog: sent within ' +
+        Math.round((now - this.#lastWispTx) / 1000) + 's but no RX for ' +
+        Math.round((now - this.#lastWispRx) / 1000) + 's, probe unanswered');
+      return;
+    }
     const haveTraffic = this.#streams.size > 0 || this.#tcpConns.size > 0;
     if (haveTraffic &&
         (now - this.#lastWispRx) > STALL_MS &&
         (now - this.#lastWispTx) < STALL_MS) {
-      this.#handleWispDown('watchdog: sent within ' +
-        Math.round((now - this.#lastWispTx) / 1000) + 's but no RX for ' +
-        Math.round((now - this.#lastWispRx) / 1000) + 's');
+      this.#wispProbe = { id: this.#wispConnect('127.0.0.1', 0, 0x01, false), t: now };
     }
   }
 
@@ -833,15 +854,29 @@ class WispSlirp {
       this.#ws.onclose = this.#ws.onerror = this.#ws.onmessage = null;
       try { this.#ws.close(); } catch (_) {}
     }
-    this.#streams.clear();
+    this.#wispProbe = null;
     // Only WISP-backed connections die with the socket. Gateway connections
     // (wispId === null: the local HTTP proxy at 192.168.86.1:80) never touch
     // WISP, yet clearing them here aborted in-flight package/index fetches
     // every time the relay recycled its idle WebSocket (~every 60 s): the
     // paced sender saw the conn vanish, sent no FIN/RST, and the guest sat
     // out its read deadline before retrying.
-    for (const [port, c] of this.#tcpConns)
-      if (c.wispId !== null && c.wispId !== undefined) this.#tcpConns.delete(port);
+    // Their relay-side sockets are gone, so reset them in the guest: deleting
+    // them quietly left an idle reader (curl, a Syncthing relay link) waiting
+    // for bytes that could never arrive, with no FIN or RST to wake it.
+    for (const [port, c] of this.#tcpConns) {
+      if (c.wispId === null || c.wispId === undefined) continue;
+      this.#tcpConns.delete(port);
+      c.finSent = true;             // the stream's onClose below must not FIN it
+      this.#clearRtoOut(c);
+      this.#tcpResetGuest(c);
+    }
+    // Everything else riding the socket (page TLS fetches, DNS over WISP, UDP
+    // flows) fails now instead of at its own timeout.
+    const streams = [...this.#streams.values()];
+    this.#streams.clear();
+    for (const s of streams) { try { s.onClose && s.onClose(0x02); } catch (_) {} }
+    this.#wsQueue = [];             // frames for those streams must not replay on the next socket
     // Chromium fails the handshake when a server ignores an offered
     // subprotocol, which is how a v1-only relay answers. So a socket that
     // offered wisp-v2 and never opened is retried at once without it. If that
@@ -941,11 +976,12 @@ class WispSlirp {
     this.#ws.send(info);
   }
 
-  #wispConnect(host, port, type = 0x01) {
+  #wispConnect(host, port, type = 0x01, log = true) {
     const id = this.#streamId++;
     const resolvedHost = this.#dnsCache.get(host) || host;
     const proto = type === 0x02 ? 'udp' : 'tcp';
-    if (resolvedHost !== host) console.log('[WISP] CONNECT', proto, resolvedHost, port, '(resolved from', host+')');
+    if (!log) { /* watchdog probe: quiet */ }
+    else if (resolvedHost !== host) console.log('[WISP] CONNECT', proto, resolvedHost, port, '(resolved from', host+')');
     else console.log('[WISP] CONNECT', proto, resolvedHost, port);
     const hostBytes = new TextEncoder().encode(resolvedHost);
     const pkt = new Uint8Array(1 + 4 + 1 + 2 + hostBytes.length);
@@ -996,7 +1032,7 @@ class WispSlirp {
     } else if (type === 0x04) {
       const reason = payload.length > 0 ? payload[0] : -1;
       const reasons = {1:'voluntary',2:'unexpected',3:'blocked',4:'throttled',0x41:'server_err',0x42:'unreach'};
-      console.log('[WISP] CLOSE sid='+id+' reason='+reason+'('+(reasons[reason]||'?')+')');
+      if (id !== this.#wispProbe?.id) console.log('[WISP] CLOSE sid='+id+' reason='+reason+'('+(reasons[reason]||'?')+')');
       const s = this.#streams.get(id);
       if (s?.onClose) s.onClose(reason);
       this.#streams.delete(id);
@@ -1286,13 +1322,15 @@ class WispSlirp {
     if (!conn) {
       if (window.__gwdbg && dstPort === 80)
         console.log('[GWRX] no-conn', srcPort, 'fl=0x' + flags.toString(16), 'seq=' + seq, 'len=' + data.length);
-      // Gateway port, no connection: answer with RST instead of silence. The
-      // guest reaches here retransmitting a FIN whose FIN-ACK we sent but it
-      // never processed — traced as 60 s of LAST_ACK retries at RTO backoff
-      // per finished fetch. RST seq = the guest's ack (its rcv.nxt, so it is
-      // not dropped as out-of-window), ack = everything it sent.
-      if (dstPort === 80 && !(flags & RST) && !(flags & SYN) && (flags & ACK) &&
-          WispSlirp.#ipEq(dstIp, WispSlirp.GW_IP)) {
+      // No connection: answer with RST instead of silence, as a closed port
+      // does (RFC 793). For the gateway the guest reaches here retransmitting
+      // a FIN whose FIN-ACK we sent but it never processed — traced as 60 s of
+      // LAST_ACK retries at RTO backoff per finished fetch; for WISP
+      // connections, after the stream is gone (FIN'd and dropped, or reset by
+      // a WISP teardown). RST seq = the guest's ack (its rcv.nxt, so it is
+      // not dropped as out-of-window), ack = everything it sent. Peer-tab
+      // traffic never gets here (#onGuestFrame bridges it to the LAN hub).
+      if (!(flags & RST) && !(flags & SYN) && (flags & ACK)) {
         this.#sendRstRaw(dstIp, dstPort, srcPort, ackNum,
           (seq + data.length + ((flags & FIN) ? 1 : 0)) >>> 0);
       }
@@ -1704,6 +1742,23 @@ class WispSlirp {
     t[12] = 0x50; t[13] = 0x11;  // FIN+ACK
     new DataView(t.buffer).setUint16(14, 65535, false);
     conn.mySeq = (conn.mySeq + 1) >>> 0;
+    this.#tcpChecksum(t, new Uint8Array(conn.dstIp), new Uint8Array(conn.srcIp));
+    this.#sendIpv4(new Uint8Array(conn.dstIp), new Uint8Array(conn.srcIp), 6, t);
+  }
+
+  // RST+ACK to the guest for an outbound connection whose WISP stream died
+  // under it. seq = the guest's rcv.nxt (sndUna once we have sent data, else
+  // mySeq) so it is accepted, not answered with a challenge ACK (RFC 5961);
+  // if the guest does challenge, that ACK finds no connection and gets an
+  // exact RST from #handleTcp. In SYN_SENT the ACK of its SYN is what counts.
+  #tcpResetGuest(conn) {
+    const t = new Uint8Array(20);
+    const dv = new DataView(t.buffer);
+    dv.setUint16(0, conn.dstPort, false);
+    dv.setUint16(2, conn.srcPort, false);
+    dv.setUint32(4, conn.sendQueue !== undefined ? conn.sndUna : conn.mySeq, false);
+    dv.setUint32(8, conn.guestSeq, false);
+    t[12] = 0x50; t[13] = 0x14;  // RST+ACK
     this.#tcpChecksum(t, new Uint8Array(conn.dstIp), new Uint8Array(conn.srcIp));
     this.#sendIpv4(new Uint8Array(conn.dstIp), new Uint8Array(conn.srcIp), 6, t);
   }
