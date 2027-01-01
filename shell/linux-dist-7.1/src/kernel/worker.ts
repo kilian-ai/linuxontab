@@ -12,6 +12,8 @@ import { makeWasiImports, isWasiModule } from "../lot/wasi-bridge.js";
 import {
   allocate_shared_memory,
   allocate_user_memory,
+  USER_MEMORY_DEFAULT_MIN_PAGES,
+  USER_MEMORY_HOST_MAX_PAGES,
   release_unused_memories,
   HALT_KERNEL,
   is_worker_halted,
@@ -41,6 +43,8 @@ export interface InitMessage {
   fork?: ForkRewind | null;
   /** One-shot user-memory copy result: 0 pending, 1 complete, negative errno. */
   user_copy_status: Int32Array<SharedArrayBuffer> | null;
+  /** Address of the parent's lot_fork_map, 0 if it has none (see copy_used). */
+  fork_map?: number;
 }
 export interface ForwardedInitMessage {
   type: "forwarded_init";
@@ -77,7 +81,6 @@ const postMessage = (message: WorkerMessage, transfer?: Transferable[]) =>
 //   child:  switch_entry() sees ForkRewind → retval=0, rewind from the same
 //           buffer (it lives in the copied heap) → fork() returns 0.
 const USER_MEMORY_DEFAULT_MAX_PAGES = 4096; // 256 MiB
-const USER_MEMORY_DEFAULT_MIN_PAGES = 2048; // 128 MiB
 const NR_WASM_FORK = 9999;
 const NR_WASM_VFORK = 10000;
 const WASM_FORK_MAGIC = 0x464f524b; // 'FORK': arg0 is a caller-sized buffer
@@ -209,6 +212,7 @@ const NR_WASM_GET_ARGS = 245;
   // One slot per nested SA_SIGINFO callback; null means its trampoline has
   // not requested the active signal payload yet.
   const siginfo_copy_results: (number | null)[] = [];
+  const fork_map = () => Number((instance?.exports.lot_fork_map as WebAssembly.Global | undefined)?.value ?? 0);
 
   function copy_bytes(
     destination_memory: WebAssembly.Memory,
@@ -565,6 +569,7 @@ const NR_WASM_GET_ARGS = 245;
     get context() {
       return context;
     },
+    fork_map,
     prepare() {
       if (parent) instantiate(false);
     },
@@ -652,6 +657,7 @@ const NR_WASM_GET_ARGS = 245;
           // tables, and ran out of 256 MiB mid-run (random guest SIGSEGVs).
           const big_memory = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_big_memory");
           if (!wali_module && !big_memory) maximum = Math.min(maximum, USER_MEMORY_DEFAULT_MAX_PAGES);
+          maximum = Math.min(maximum, Math.max(minimum, USER_MEMORY_HOST_MAX_PAGES));
           // Start C processes at 128 MiB like the 6.1 host did (its random
           // 2048-3048 pages). This is not just headroom: a process whose heap
           // had to grow through memory.grow before it forked corrupts mallocng
@@ -659,7 +665,10 @@ const NR_WASM_GET_ARGS = 245;
           // the fork buffer trips get_meta's checks; forktest [2]-[5], ash/zsh
           // subshells), while the same binaries are fine when their heap never
           // needs to grow. Root cause not yet found — see kernel-7-1-port notes.
-          if (!wali_module) minimum = Math.max(minimum, Math.min(USER_MEMORY_DEFAULT_MIN_PAGES, maximum));
+          // Modules with their own allocator opt out with __lot_small_start (kx86):
+          // fork copies the whole memory, and Safari counts all of it.
+          const small_start = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_small_start");
+          if (!wali_module && !small_start) minimum = Math.max(minimum, Math.min(USER_MEMORY_DEFAULT_MIN_PAGES, maximum));
         } catch {
           return -8; // exec format error
         }
@@ -948,14 +957,34 @@ function drop_memory(context: UserContext): void {
   (context as { memory: WebAssembly.Memory | undefined }).memory = undefined;
 }
 
+/*
+ * A program that manages a large area itself (kx86: its guest's memory) can
+ * export lot_fork_map = { area, bytes, map }, with one map byte per 4 KiB of
+ * the area. Pages whose byte is 0 are unused and stay untouched in the copy:
+ * writing zeros to them would cost real memory.
+ */
+function copy_used(source: Uint8Array, destination: Uint8Array, fork_map: number): void {
+  const [area, bytes, map] = fork_map ? new Uint32Array(source.buffer, fork_map, 3) : [0, 0, 0];
+  const end = area + bytes, pages = bytes >>> 12;
+  if (!bytes || end > source.length || map + pages > source.length) { destination.set(source); return; }
+  destination.set(source.subarray(0, area));
+  for (let p = 0; p < pages;) {
+    if (!source[map + p]) { p++; continue; }
+    const first = p;
+    while (p < pages && source[map + p]) p++;
+    destination.set(source.subarray(area + first * 4096, area + p * 4096), area + first * 4096);
+  }
+  destination.set(source.subarray(area + pages * 4096), area + pages * 4096);
+}
+
 // A function of its own, so that no view of the source outlives it on the stack.
-function copy_user_context(original: UserContext): UserContext {
+function copy_user_context(original: UserContext, fork_map: number): UserContext {
   const source = memory_bytes(original.memory, 0);
   if (!source) throw new RangeError("invalid source memory");
   const copied = allocate_user_memory(source.byteLength / 0x10000, original.maximum_pages);
   const destination = memory_bytes(copied.memory, 0, source.byteLength);
   if (!destination) throw new RangeError("invalid destination memory");
-  destination.set(source);
+  copy_used(source, destination, fork_map);
   console.debug("[user-memory] " + (self.name || "?") + " fork copy pages=" + source.byteLength / 0x10000 +
     " parent max=" + original.maximum_pages + " granted max=" + copied.maximum_pages);
   return { module: original.module, ...copied };
@@ -970,6 +999,7 @@ function start({
   user: initial_user_context,
   user_copy_status,
   fork,
+  fork_map,
 }: InitMessage) {
   // Refresh every WebAssembly.Memory received across a worker boundary
   // immediately, including any future additions to InitMessage. Chromium can
@@ -987,7 +1017,7 @@ function start({
     // long-lived parent.
     try {
       const original = user_context;
-      user_context = copy_user_context(original);
+      user_context = copy_user_context(original, fork_map ?? 0);
       Atomics.store(user_copy_status, 0, 1);
       drop_memory(original);
     } catch {
@@ -1004,7 +1034,7 @@ function start({
 
   let pending_child_fork: ForkRewind | null = null;
   let force_child_copy = false;
-  const user = user_imports({
+  const user_process = user_imports({
     kernel_memory: memory,
     shm,
     get_kernel_instance: () => instance,
@@ -1020,7 +1050,7 @@ function start({
       get_devicetree: unavailable,
       get_initramfs: unavailable,
     },
-    user: user.imports,
+    user: user_process.imports,
     kernel: kernel_imports({
       is_worker: true,
       memory,
@@ -1045,6 +1075,7 @@ function start({
           shm,
           user,
           user_copy_status,
+          fork_map: copy_user_memory ? user_process.fork_map() : 0,
           fork: pending_child_fork,
         } satisfies InitMessage);
         if (!user_copy_status) return 0;
@@ -1068,7 +1099,7 @@ function start({
         postMessage({ type: "run_on_main", fn, arg });
       },
       get_user_context() {
-        return user.context;
+        return user_process.context;
       },
       worker_exit() {
         postMessage({ type: "worker_exit" });
@@ -1085,7 +1116,7 @@ function start({
   } satisfies Imports;
 
   const instance = new WebAssembly.Instance(vmlinux, imports) as Instance;
-  user.prepare();
+  user_process.prepare();
   try {
     instance.exports.__indirect_function_table.get(fn >>> 0)!(arg);
   } catch (error) {

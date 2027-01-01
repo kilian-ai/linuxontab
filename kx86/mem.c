@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 u8 pp[NPAGES], pf[NPAGES]; u8 *gbase; u64 glimit; volatile u32 code_gen = 1, code_sum, pgen[NPAGES];
-static u64 hint, mbase, backed;   // mmap search start, bottom of the mmap area, bytes of the arena that exist
+static u64 hint, mbase, backed; u32 lot_fork_map[3];   // mmap search start, bottom of the mmap area, bytes of the arena that exist
 
 void code_stale(u64 p) { __atomic_add_fetch(&pgen[p], 1, 5); __atomic_add_fetch(&code_sum, 1, 5); thr_drop_page(p); }
 #define refresh mem_refresh
@@ -26,7 +26,8 @@ void mem_init(u64 limit) {
   if (sbrk((-p) & 65535) == (void *)-1) { klog("no guest memory\n"); _exit(127); }
   u64 room = 0xffff0000u - ((p + 65535) & -65536ul); gbase = (u8 *)((p + 65535) & -65536ul); glimit = limit < room ? limit : room & -65536ull;
 }
-// The arena grows with the highest mapping, because fork copies all of it.
+// The arena grows with the highest mapping. lot_fork_map tells the runtime which of
+// its pages fork has to copy: all with a state in pp (mem_map clears what it maps).
 static int back(u64 end) {
   if (end <= backed) return 0; u64 to = (end + 0xfffff) & -0x100000ull; if (to > glimit) to = glimit;
   u64 have = (uintptr_t)sbrk(0) - (uintptr_t)gbase;
@@ -34,7 +35,7 @@ static int back(u64 end) {
     for (u64 p = backed >> 12; p < (have + 4095) >> 12 && p < NPAGES; p++) pp[p] = P_MAPPED;
     klog("host heap grew into the arena\n"); u64 old = backed; backed = (have + 4095) & -4096ull; if (sbrk(backed - have) == (void *)-1) return -1; if (end > old) return -2;
   }
-  if (sbrk(to - backed) == (void *)-1) return -1; backed = to; return 0;
+  if (sbrk(to - backed) == (void *)-1) return -1; backed = to; lot_fork_map[0] = (uintptr_t)gbase; lot_fork_map[2] = (uintptr_t)pp; lot_fork_map[1] = backed; return 0;
 }
 void mem_layout(u64 mmap_base) { hint = mbase = (mmap_base + 0xfffff) & -0x100000ull; }
 int raise_exc(cpu *c, int sig, int code, u64 addr) { c->sig = sig; c->code = code; c->addr = addr; return -1; }

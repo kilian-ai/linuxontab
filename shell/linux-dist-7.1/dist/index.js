@@ -1204,7 +1204,7 @@ function read_wasm_memories(module) {
 
 // src/kernel/wasm.ts
 function allocate_shm() {
-  for (let pages = 8192; pages >= 1024; pages /= 2) {
+  for (let pages = is_ios ? 2048 : 8192; pages >= 1024; pages /= 2) {
     try {
       return new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
     } catch {
@@ -1233,7 +1233,10 @@ function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate
     }
   }
 }
-var is_v8 = /Chrome|Node\.js/.test(globalThis.navigator?.userAgent ?? "");
+var user_agent = globalThis.navigator?.userAgent ?? "";
+var is_v8 = /Chrome|Node\.js/.test(user_agent);
+var is_ios = /iPhone|iPad|iPod/.test(user_agent);
+var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
 var WASM_USER_MEMORY_NONE = 0;
 var WASM_USER_MEMORY_SHARE = 1;
 var WASM_USER_MEMORY_COPY = 2;

@@ -1687,7 +1687,12 @@ function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate
     }
   }
 }
-var is_v8 = /Chrome|Node\.js/.test(globalThis.navigator?.userAgent ?? "");
+var user_agent = globalThis.navigator?.userAgent ?? "";
+var is_v8 = /Chrome|Node\.js/.test(user_agent);
+var is_ios = /iPhone|iPad|iPod/.test(user_agent);
+var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
+var USER_MEMORY_DEFAULT_MIN_PAGES = is_ios ? 256 : 2048;
+var USER_MEMORY_HOST_MAX_PAGES = is_ios ? 8192 : is_webkit ? 16384 : 65536;
 function release_unused_memories() {
   if (!is_v8) return;
   try {
@@ -1696,7 +1701,7 @@ function release_unused_memories() {
   }
 }
 function allocate_user_memory(initial_pages, maximum_pages) {
-  for (let i = 0; is_v8 && i < 30; i++) {
+  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
     try {
       return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
     } catch {
@@ -1863,7 +1868,6 @@ var unavailable = () => {
 var endpoint = platform.worker_endpoint();
 var postMessage = (message, transfer) => post_endpoint(endpoint, message, transfer);
 var USER_MEMORY_DEFAULT_MAX_PAGES = 4096;
-var USER_MEMORY_DEFAULT_MIN_PAGES = 2048;
 var NR_WASM_FORK = 9999;
 var NR_WASM_VFORK = 1e4;
 var WASM_FORK_MAGIC = 1179603531;
@@ -1917,6 +1921,7 @@ function user_imports({
   let pending_module_bytes = null;
   let pending = null;
   const siginfo_copy_results = [];
+  const fork_map = () => Number(instance?.exports.lot_fork_map?.value ?? 0);
   function copy_bytes(destination_memory, destination, source_memory, source, length) {
     const to = memory_bytes(destination_memory, destination, length);
     const from = memory_bytes(source_memory, source, length);
@@ -2182,6 +2187,7 @@ function user_imports({
     get context() {
       return context;
     },
+    fork_map,
     prepare() {
       if (parent) instantiate(false);
     },
@@ -2241,7 +2247,9 @@ function user_imports({
           const wali_module = WebAssembly.Module.imports(module).some((i) => i.module === "wali");
           const big_memory = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_big_memory");
           if (!wali_module && !big_memory) maximum = Math.min(maximum, USER_MEMORY_DEFAULT_MAX_PAGES);
-          if (!wali_module) minimum = Math.max(minimum, Math.min(USER_MEMORY_DEFAULT_MIN_PAGES, maximum));
+          maximum = Math.min(maximum, Math.max(minimum, USER_MEMORY_HOST_MAX_PAGES));
+          const small_start = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_small_start");
+          if (!wali_module && !small_start) minimum = Math.max(minimum, Math.min(USER_MEMORY_DEFAULT_MIN_PAGES, maximum));
         } catch {
           return -8;
         }
@@ -2492,13 +2500,32 @@ function user_imports({
 function drop_memory(context) {
   context.memory = void 0;
 }
-function copy_user_context(original) {
+function copy_used(source, destination, fork_map) {
+  const [area, bytes, map] = fork_map ? new Uint32Array(source.buffer, fork_map, 3) : [0, 0, 0];
+  const end = area + bytes, pages = bytes >>> 12;
+  if (!bytes || end > source.length || map + pages > source.length) {
+    destination.set(source);
+    return;
+  }
+  destination.set(source.subarray(0, area));
+  for (let p = 0; p < pages; ) {
+    if (!source[map + p]) {
+      p++;
+      continue;
+    }
+    const first = p;
+    while (p < pages && source[map + p]) p++;
+    destination.set(source.subarray(area + first * 4096, area + p * 4096), area + first * 4096);
+  }
+  destination.set(source.subarray(area + pages * 4096), area + pages * 4096);
+}
+function copy_user_context(original, fork_map) {
   const source = memory_bytes(original.memory, 0);
   if (!source) throw new RangeError("invalid source memory");
   const copied = allocate_user_memory(source.byteLength / 65536, original.maximum_pages);
   const destination = memory_bytes(copied.memory, 0, source.byteLength);
   if (!destination) throw new RangeError("invalid destination memory");
-  destination.set(source);
+  copy_used(source, destination, fork_map);
   console.debug("[user-memory] " + (self.name || "?") + " fork copy pages=" + source.byteLength / 65536 + " parent max=" + original.maximum_pages + " granted max=" + copied.maximum_pages);
   return { module: original.module, ...copied };
 }
@@ -2510,7 +2537,8 @@ function start({
   shm,
   user: initial_user_context,
   user_copy_status,
-  fork
+  fork,
+  fork_map
 }) {
   memory.grow(0);
   initial_user_context?.memory.grow(0);
@@ -2519,7 +2547,7 @@ function start({
     assert(user_context);
     try {
       const original = user_context;
-      user_context = copy_user_context(original);
+      user_context = copy_user_context(original, fork_map ?? 0);
       Atomics.store(user_copy_status, 0, 1);
       drop_memory(original);
     } catch {
@@ -2535,7 +2563,7 @@ function start({
   }
   let pending_child_fork = null;
   let force_child_copy = false;
-  const user = user_imports({
+  const user_process = user_imports({
     kernel_memory: memory,
     shm,
     get_kernel_instance: () => instance,
@@ -2554,12 +2582,12 @@ function start({
       get_devicetree: unavailable,
       get_initramfs: unavailable
     },
-    user: user.imports,
+    user: user_process.imports,
     kernel: kernel_imports({
       is_worker: true,
       memory,
-      spawn_worker(fn2, arg2, name, user2, copy_user_memory) {
-        if (user2 && force_child_copy) copy_user_memory = true;
+      spawn_worker(fn2, arg2, name, user, copy_user_memory) {
+        if (user && force_child_copy) copy_user_memory = true;
         const direct = new MessageChannel();
         postMessage(
           {
@@ -2577,8 +2605,9 @@ function start({
           vmlinux,
           memory,
           shm,
-          user: user2,
+          user,
           user_copy_status: user_copy_status2,
+          fork_map: copy_user_memory ? user_process.fork_map() : 0,
           fork: pending_child_fork
         });
         if (!user_copy_status2) return 0;
@@ -2600,7 +2629,7 @@ function start({
         postMessage({ type: "run_on_main", fn: fn2, arg: arg2 });
       },
       get_user_context() {
-        return user.context;
+        return user_process.context;
       },
       worker_exit() {
         postMessage({ type: "worker_exit" });
@@ -2616,7 +2645,7 @@ function start({
     }
   };
   const instance = new WebAssembly.Instance(vmlinux, imports);
-  user.prepare();
+  user_process.prepare();
   try {
     instance.exports.__indirect_function_table.get(fn >>> 0)(arg);
   } catch (error) {

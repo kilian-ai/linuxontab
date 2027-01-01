@@ -13,7 +13,7 @@ for p in $P; do wait "$p"; done
 # Saved translations contain addresses inside kx86, so each build has its own cache files.
 rm -f "$OUT/o/id.o"; ID=$(cat "$OUT"/o/*.o "$SR/lib/libc.a" | shasum -a 256 | cut -c1-32); echo "const char kx_build[] = \"$ID\";" > "$OUT/id.c"; $CC -c "$OUT/id.c" -o "$OUT/o/id.o"
 $CLANG -target wasm32 --sysroot="$SR" -fuse-ld=lld -nostdlib -static -Wl,--import-memory,--export-memory,--export-table,--growable-table,--table-base=2 \
-  -Wl,--export=__heap_base,--export=__data_end,--shared-memory,--max-memory=4294967296 -Wl,-z,stack-size=1048576 \
+  -Wl,--export=__heap_base,--export=__data_end,--export=lot_fork_map,--shared-memory,--max-memory=4294967296 -Wl,-z,stack-size=1048576 \
   "$SR/lib/crt1.o" "$OUT"/o/*.o -lc -lm "$SR/lib/clang/19/lib/wasm32-unknown-linux-musl/libclang_rt.builtins.a" -o "$OUT/kx86.wasm"
 # No asyncify: fork starts the child from a clone entry (thread.c).
 wasm-opt --enable-exception-handling --enable-simd --enable-threads --enable-bulk-memory -O3 "$OUT/kx86.wasm" -o "$OUT/kx86"

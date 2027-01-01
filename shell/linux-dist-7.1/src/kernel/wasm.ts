@@ -66,7 +66,7 @@ export function user_module_imports_supported(module: WebAssembly.Module): boole
  * commits what is touched. Undefined if the host won't give us one.
  */
 export function allocate_shm(): WebAssembly.Memory | undefined {
-  for (let pages = 8192; pages >= 1024; pages /= 2) {
+  for (let pages = is_ios ? 2048 : 8192; pages >= 1024; pages /= 2) {
     try {
       return new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
     } catch { /* try a smaller one */ }
@@ -110,7 +110,20 @@ export function allocate_shared_memory(
  * itself back at once: left to the collector, a few containers' worth of them
  * filled the 4 GB a page has for arrays.
  */
-const is_v8 = /Chrome|Node\.js/.test(globalThis.navigator?.userAgent ?? "");
+const user_agent = globalThis.navigator?.userAgent ?? "";
+const is_v8 = /Chrome|Node\.js/.test(user_agent);
+const is_ios = /iPhone|iPad|iPod/.test(user_agent);
+const is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
+/*
+ * Safari reserves a memory's maximum and has room for about fifteen of 4 GiB
+ * in a page (measured on iOS 26). Programs that ask for that much get less.
+ */
+/*
+ * What a C program starts with. An iPhone kills a page that uses too much, and
+ * fork writes all of the copy, so programs start at 16 MiB there and grow.
+ */
+export const USER_MEMORY_DEFAULT_MIN_PAGES = is_ios ? 256 : 2048;
+export const USER_MEMORY_HOST_MAX_PAGES = is_ios ? 8192 : is_webkit ? 16384 : 65536;
 export function release_unused_memories(): void {
   if (!is_v8) return;
   try { (new ArrayBuffer(512 * 2 ** 20) as ArrayBuffer & { transfer?(n: number): ArrayBuffer }).transfer?.(0); } catch { /* only the attempt matters */ }
@@ -118,7 +131,7 @@ export function release_unused_memories(): void {
 
 /* For a process, in its worker: processes that just ended may still hold theirs. */
 export function allocate_user_memory(initial_pages: number, maximum_pages: number) {
-  for (let i = 0; is_v8 && i < 30; i++) {
+  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
     try {
       return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
     } catch {

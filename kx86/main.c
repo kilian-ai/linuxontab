@@ -17,6 +17,8 @@ int kx_log; const char *guest_exe;
 void sys_init(void); void container_main(const char *, int, char **); void agent_main(char **);
 extern u64 brk_start, brk_cur, brk_end;
 __attribute__((export_name("__lot_big_memory"))) void lot_big_memory(void) {}
+// Start at the size the module declares, not at 128 MiB: fork copies all of it, and Safari counts all of it.
+__attribute__((export_name("__lot_small_start"))) void lot_small_start(void) {}
 u64 kx_tsc(void);
 void klog(const char *f, ...) {
   if (!kx_log) return; char b[512]; va_list a; va_start(a, f); static u64 t0; if (!t0) t0 = kx_tsc(); int n = snprintf(b, sizeof b, "kx86[%d]: ", (int)syscall(SYS_gettid)); if (kx_log > 1) n += snprintf(b + n, sizeof b - n, "%.1f ms ", (kx_tsc() - t0) / 1e6); n += vsnprintf(b + n, sizeof b - n, f, a); va_end(a); write(2, b, n < sizeof b ? n : sizeof b - 1);
