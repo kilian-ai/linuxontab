@@ -11,6 +11,8 @@ import { makeWaliImports } from "../lot/wali-bridge.js";
 import { makeWasiImports, isWasiModule } from "../lot/wasi-bridge.js";
 import {
   allocate_shared_memory,
+  allocate_user_memory,
+  release_unused_memories,
   HALT_KERNEL,
   is_worker_halted,
   uncatchable_halt,
@@ -29,6 +31,8 @@ export interface InitMessage {
   arg: number;
   vmlinux: WebAssembly.Module;
   memory: WebAssembly.Memory;
+  /** See allocate_shm. */
+  shm?: WebAssembly.Memory;
   user: UserContext | null;
   /**
    * LinuxOnTab asyncify fork: the child rewinds into the parent's fork() call
@@ -173,6 +177,7 @@ interface AsyncifyExports {
 
 function user_imports({
   kernel_memory,
+  shm,
   get_kernel_instance,
   parent_user: parent,
   fork_rewind = null,
@@ -180,6 +185,7 @@ function user_imports({
   set_force_child_copy,
 }: {
   kernel_memory: WebAssembly.Memory;
+  shm?: WebAssembly.Memory;
   get_kernel_instance: () => Instance;
   parent_user: UserContext | null;
   fork_rewind?: ForkRewind | null;
@@ -247,6 +253,7 @@ const NR_WASM_GET_ARGS = 245;
     throw new Error("_start reached the end without exiting");
   }
   let call_entry = call_start;
+  let replaced_memory = false;   // by exec; collected once the old program's frames are gone
 
   // LinuxOnTab fork state. pendingFork: set by the sentinel syscall while the
   // parent unwinds; forkRewind: this worker is a fork child that must rewind.
@@ -417,13 +424,14 @@ const NR_WASM_GET_ARGS = 245;
     for (const imp of WebAssembly.Module.imports(module)) {
       const ok = imp.module === "env" &&
         ((imp.name === "memory" && imp.kind === "memory") ||
+         (imp.name === "lot_shm" && imp.kind === "memory" && shm !== undefined) ||
          (imp.name === "__indirect_function_table" && imp.kind === "table"));
       if (!ok) return -ENOEXEC;
     }
     let loaded: WebAssembly.Instance;
     try {
       loaded = new WebAssembly.Instance(module, {
-        env: { memory: context.memory, __indirect_function_table: table },
+        env: { memory: context.memory, __indirect_function_table: table, ...(shm && { lot_shm: shm }) },
       });
     } catch (_) { return -ENOEXEC; }   // LinkError: memory/table type mismatch
     const fns = WebAssembly.Module.exports(module)
@@ -468,8 +476,11 @@ const NR_WASM_GET_ARGS = 245;
       // __lot_clone_sets_sp and keep the real shared-memory vfork.
       const copying_vfork = nr === NR_CLONE && (arg2 & CLONE_VFORK) && (arg2 & CLONE_VM) &&
         asyncify()?.asyncify_get_state && !(instance?.exports as any)?.__lot_clone_sets_sp;
+      // fork from a program that restarts the child itself (kx86): clone with an
+      // entry function and no CLONE_VM. Same threaded-process rule as above.
+      const entry_fork = nr === NR_CLONE && arg0 !== 0 && !(arg2 & CLONE_VM);
       const original_instance = instance;
-      const ret = copying_vfork
+      const ret = copying_vfork || entry_fork
         ? clone_with_copy(arg0, arg1, arg2, arg3, arg4, arg5)
         : kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
       if (instance !== original_instance) {
@@ -537,8 +548,13 @@ const NR_WASM_GET_ARGS = 245;
   function instantiate(fresh_memory: boolean): void {
     if (fresh_memory) {
       assert(pending);
+      // The old memory must become garbage here; stack frames that never
+      // return still refer to these objects.
+      for (const old of [context, parent]) if (old && old !== pending) drop_memory(old);
+      forkScratch = null;
       context = pending;
       pending = null;
+      replaced_memory = true;
     }
 
     assert(context);
@@ -652,7 +668,7 @@ const NR_WASM_GET_ARGS = 245;
 
         let allocated: ReturnType<typeof allocate_shared_memory>;
         try {
-          allocated = allocate_shared_memory(minimum, maximum);
+          allocated = allocate_user_memory(minimum, maximum);
         } catch {
           return -12; // out of memory
         }
@@ -675,7 +691,10 @@ const NR_WASM_GET_ARGS = 245;
           try {
             call_entry();
           } catch (error) {
-            if (error === HALT_USER) continue;
+            if (error === HALT_USER) {
+              if (replaced_memory) { replaced_memory = false; release_unused_memories(); }
+              continue;
+            }
             if (error === HALT_KERNEL) throw error;
             // Asyncify fork: _start() returned because the stack was unwound.
             const a = asyncify();
@@ -924,11 +943,30 @@ const NR_WASM_GET_ARGS = 245;
   };
 }
 
+// A context whose memory this worker no longer uses.
+function drop_memory(context: UserContext): void {
+  (context as { memory: WebAssembly.Memory | undefined }).memory = undefined;
+}
+
+// A function of its own, so that no view of the source outlives it on the stack.
+function copy_user_context(original: UserContext): UserContext {
+  const source = memory_bytes(original.memory, 0);
+  if (!source) throw new RangeError("invalid source memory");
+  const copied = allocate_user_memory(source.byteLength / 0x10000, original.maximum_pages);
+  const destination = memory_bytes(copied.memory, 0, source.byteLength);
+  if (!destination) throw new RangeError("invalid destination memory");
+  destination.set(source);
+  console.debug("[user-memory] " + (self.name || "?") + " fork copy pages=" + source.byteLength / 0x10000 +
+    " parent max=" + original.maximum_pages + " granted max=" + copied.maximum_pages);
+  return { module: original.module, ...copied };
+}
+
 function start({
   fn,
   arg,
   vmlinux,
   memory,
+  shm,
   user: initial_user_context,
   user_copy_status,
   fork,
@@ -948,23 +986,15 @@ function start({
     // private backing store is owned by the destination isolate, not the
     // long-lived parent.
     try {
-      const source = memory_bytes(user_context.memory, 0);
-      if (!source) throw new RangeError("invalid source memory");
-      const copied = allocate_shared_memory(
-        source.byteLength / 0x10000,
-        user_context.maximum_pages,
-      );
-      const destination = memory_bytes(copied.memory, 0, source.byteLength);
-      if (!destination) throw new RangeError("invalid destination memory");
-      destination.set(source);
-      console.debug("[user-memory] " + (self.name || "?") + " fork copy pages=" + source.byteLength / 0x10000 +
-        " parent max=" + user_context.maximum_pages + " granted max=" + copied.maximum_pages);
-      user_context = { module: user_context.module, ...copied };
+      const original = user_context;
+      user_context = copy_user_context(original);
       Atomics.store(user_copy_status, 0, 1);
+      drop_memory(original);
     } catch {
       Atomics.store(user_copy_status, 0, -12);
     }
     Atomics.notify(user_copy_status, 0);
+    release_unused_memories();
     if (Atomics.load(user_copy_status, 0) < 0) {
       postMessage({ type: "worker_exit" });
       platform.quit();
@@ -976,6 +1006,7 @@ function start({
   let force_child_copy = false;
   const user = user_imports({
     kernel_memory: memory,
+    shm,
     get_kernel_instance: () => instance,
     parent_user: user_context,
     fork_rewind: fork ?? null,
@@ -1011,6 +1042,7 @@ function start({
           arg,
           vmlinux,
           memory,
+          shm,
           user,
           user_copy_status,
           fork: pending_child_fork,

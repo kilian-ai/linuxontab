@@ -1203,6 +1203,15 @@ function read_wasm_memories(module) {
 }
 
 // src/kernel/wasm.ts
+function allocate_shm() {
+  for (let pages = 8192; pages >= 1024; pages /= 2) {
+    try {
+      return new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
+    } catch {
+    }
+  }
+  return void 0;
+}
 function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate = (descriptor) => new WebAssembly.Memory(descriptor)) {
   let maximum_pages = preferred_maximum_pages;
   for (; ; ) {
@@ -1224,6 +1233,7 @@ function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate
     }
   }
 }
+var is_v8 = /Chrome|Node\.js/.test(globalThis.navigator?.userAgent ?? "");
 var WASM_USER_MEMORY_NONE = 0;
 var WASM_USER_MEMORY_SHARE = 1;
 var WASM_USER_MEMORY_COPY = 2;
@@ -3475,6 +3485,7 @@ async function bootMachine(options) {
       Math.max(pages, Math.min(KERNEL_MEMORY_MAXIMUM_PAGES, requested_pages))
     );
     assert2(wasm_memory.buffer.byteLength === pages * PAGE_SIZE);
+    const shm = options.commonMemory ? allocate_shm() : void 0;
     const devicetree = {
       "#address-cells": 1,
       "#size-cells": 1,
@@ -3583,6 +3594,7 @@ async function bootMachine(options) {
         arg,
         vmlinux,
         memory: wasm_memory,
+        shm,
         user,
         user_copy_status: null
       });

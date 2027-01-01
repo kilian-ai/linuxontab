@@ -9,6 +9,7 @@ import { read_wasm_memories, type WasmMemoryType } from "./wasm_binary.ts";
 import { close_virtio_device, virtio_device_description, virtio_imports } from "./virtio/core.ts";
 import {
   allocate_shared_memory,
+  allocate_shm,
   type Imports,
   type Instance,
   kernel_imports,
@@ -74,6 +75,8 @@ export interface BootMachineOptions {
    * per-tab memory budget (iOS Safari) should cap it.
    */
   memoryMiB?: number;
+  /** Offer programs one memory shared by all processes (see allocate_shm). */
+  commonMemory?: boolean;
 }
 
 /**
@@ -245,6 +248,7 @@ export async function bootMachine(options: BootMachineOptions): Promise<Machine>
       Math.max(pages, Math.min(KERNEL_MEMORY_MAXIMUM_PAGES, requested_pages)),
     );
     assert(wasm_memory.buffer.byteLength === pages * PAGE_SIZE);
+    const shm = options.commonMemory ? allocate_shm() : undefined;
 
     const devicetree: DeviceTreeNode = {
       "#address-cells": 1,
@@ -374,6 +378,7 @@ export async function bootMachine(options: BootMachineOptions): Promise<Machine>
         arg,
         vmlinux,
         memory: wasm_memory,
+        shm,
         user,
         user_copy_status: null,
       });

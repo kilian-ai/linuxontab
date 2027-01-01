@@ -91,7 +91,7 @@
   #wv-toolbar button:disabled { opacity:0.4; cursor:not-allowed; }
   #wv-toolbar input { background:#0e1217; color:#ddd; border:1px solid #3a424d; border-radius:4px; padding:2px 6px; width:56px; font:inherit; }
   #wv-status { color:#7a8392; flex:1; min-width:120px; }
-  #wv-frame { flex:1; border:0; background:#fff; }
+  #wv-frame { flex:1; border:0; background:#fff; color-scheme:light; }
 
   /* ── lot-bridge panel ── */
   #lot-bridge-panel { position:absolute; right:0; top:36px; bottom:0; width:480px; max-width:60vw; display:flex; flex-direction:column; background:#0b0d10; border-left:1px solid #2a2f36; z-index:50; box-shadow:-4px 0 12px rgba(0,0,0,0.5); }
@@ -440,6 +440,8 @@
 <script src="./xterm.js"></script>
 <script src="./xterm-addon-fit.js"></script>
 <script src="./wisp-transport.js"></script>
+<script src="./lot-oci.js"></script>
+<script src="./lot-volume.js"></script>
 <script type="module">
 // ─────────────────────────────────────────────────────────────────────────────
 // @tombl/linux Machine API
@@ -1217,6 +1219,11 @@ class WispSlirp {
           this.#clearRto(sc);
           if (sc.relayWs && sc.relayWs.readyState < 2) sc.relayWs.close();
           this.#serverConns.delete(skey);
+          // Everything arrived and this side is gone, so say so. A server waits
+          // for it: Apache keeps a worker busy for 2 s per request otherwise,
+          // and started 60 more of them for one WordPress page. Deferred: not
+          // from inside the guest's own transmit.
+          setTimeout(() => this.#injectRstToGuest(sc), 10);
         } else if (flags & ACK) {
           // Every ACK-bearing segment advances our send window / clears
           // retransmit state, even pure ACKs (data.length === 0) for our
@@ -2093,6 +2100,81 @@ class WispSlirp {
     return fetch(this.#corsProxy + encodeURIComponent(url), opts);
   }
 
+  // One HTTPS GET for the container registry client (lot-oci.js): request
+  // headers, no redirects, and a 200/206 body handed over as it arrives.
+  // Certificates are checked as in #tlsFetch, and the relay sees ciphertext.
+  async streamGet(url, { headers = {}, onData } = {}) {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') throw new Error('not an https address: ' + u.host);
+    const lib = await lotTls();
+    const id = this.#wispConnect(u.hostname, +u.port || 443, 0x01, false);
+    const s = this.#streams.get(id);
+    if (!s) throw new Error('the network relay is not reachable');
+    return new Promise((resolve, reject) => {
+      let idle, tls = null, over = false, head = new Uint8Array(0), res = null;
+      let mode = 'head', left = 0, chunk = new Uint8Array(0); const kept = [];
+      const done = (err) => {
+        if (over) return;
+        over = true; clearTimeout(idle);
+        if (tls) tls.drop();
+        if (this.#streams.has(id)) this.#wispClose(id);
+        if (err) { reject(err); return; }
+        let n = 0; for (const b of kept) n += b.length;
+        res.body = new Uint8Array(n); n = 0;
+        for (const b of kept) { res.body.set(b, n); n += b.length; }
+        resolve(res);
+      };
+      const arm = () => { clearTimeout(idle); idle = setTimeout(() => done(new Error(u.host + ' stopped answering')), 30000); };
+      const give = (b) => { if (!b.length) return; if (onData && (res.status === 200 || res.status === 206)) onData(b, res.status); else kept.push(b); };
+      const join = (a, b) => { if (!a.length) return b; const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+      const body = (b) => {
+        if (mode === 'close') { give(b); return; }
+        if (mode === 'length') { const k = b.subarray(0, left); give(k); left -= k.length; if (!left) done(); return; }
+        chunk = join(chunk, b);                         // chunked
+        while (!over) {
+          if (left > 0) { const k = chunk.subarray(0, left); give(k); left -= k.length; chunk = chunk.subarray(k.length); if (left) return; left = -2; }
+          if (left === -2) { if (chunk.length < 2) return; chunk = chunk.subarray(2); left = 0; }
+          let e = 0; while (e + 1 < chunk.length && !(chunk[e] === 13 && chunk[e + 1] === 10)) e++;
+          if (e + 1 >= chunk.length) return;
+          const n = parseInt(new TextDecoder().decode(chunk.subarray(0, e)), 16);
+          if (!(n >= 0)) { done(new Error('malformed response from ' + u.host)); return; }
+          chunk = chunk.subarray(e + 2); if (!n) { done(); return; } left = n;
+        }
+      };
+      const feed = (b) => {
+        if (mode !== 'head') { body(b); return; }
+        head = join(head, b);
+        let e = -1;
+        for (let i = 0; i + 3 < head.length; i++) if (head[i] === 13 && head[i + 1] === 10 && head[i + 2] === 13 && head[i + 3] === 10) { e = i; break; }
+        if (e < 0) { if (head.length > 65536) done(new Error('malformed response from ' + u.host)); return; }
+        const lines = new TextDecoder('latin1').decode(head.subarray(0, e)).split('\r\n');
+        const m = /^HTTP\/1\.[01] (\d{3})/.exec(lines[0] || '');
+        if (!m) { done(new Error('malformed response from ' + u.host)); return; }
+        res = { status: +m[1], headers: new Headers(), body: null };
+        for (const l of lines.slice(1)) { const c = l.indexOf(':'); if (c > 0) { try { res.headers.append(l.slice(0, c).trim(), l.slice(c + 1).trim()); } catch (_) {} } }
+        const rest = head.subarray(e + 4), len = res.headers.get('content-length');
+        if (res.status === 204 || res.status === 304) { done(); return; }
+        if (/chunked/i.test(res.headers.get('transfer-encoding') || '')) mode = 'chunked';
+        else if (len !== null) { mode = 'length'; left = +len; if (!left) { done(); return; } }
+        else mode = 'close';
+        if (rest.length) body(rest);
+      };
+      const ended = () => done(mode === 'close' ? null : new Error(u.host + ' closed the connection early'));
+      tls = lib.open(u.hostname, {
+        cipher: (chunks) => { if (!over && this.#streams.has(id)) for (const c of chunks) this.#wispData(id, c); },
+        plain: (chunks, closed) => { try { for (const c of chunks) if (!over) feed(c); } catch (e) { done(e); } if (closed && !over) ended(); },
+        error: (e) => done(new Error((e.cert ? 'certificate error for ' : 'connection error for ') + u.host + ': ' + e.message)),
+      });
+      s.onClose = () => tls.end();
+      s.onData = (b) => { arm(); tls.feed(b); };
+      arm();
+      let req = 'GET ' + (u.pathname || '/') + u.search + ' HTTP/1.1\r\nHost: ' + u.host + '\r\nUser-Agent: LinuxOnTab\r\nAccept-Encoding: identity\r\nConnection: close\r\n';
+      for (const [k, v] of Object.entries(headers)) req += k + ': ' + String(v).replace(/[\r\n]/g, '') + '\r\n';
+      if (!headers.Accept) req += 'Accept: */*\r\n';
+      tls.write(new TextEncoder().encode(req + '\r\n'));
+    });
+  }
+
   // GET/HEAD `url` over a WISP TCP stream: TLS in the page (lot-tls) for
   // https, plain for http, HTTP/1.1 with Connection: close. Handles chunked
   // bodies, gzip/deflate and redirects (a redirect goes back through
@@ -2454,6 +2536,7 @@ class WispSlirp {
         this.#serverConns.delete(key);
       }
     };
+    return conn;
   }
 
   // Accept client bytes for the guest and drive the windowed sender. The old
@@ -3505,6 +3588,89 @@ async function bootImageVersion(path) {
   } catch (_) { return null; }
 }
 
+// A browser gives one page about 4 GB of array memory, and dockerontab.html has
+// every container in one page. So a container does not hold its mostly empty
+// disks as whole arrays: this one keeps only the 256 KiB pieces that were written.
+class SparseBytes {
+  constructor(size) { this.byteLength = this.length = size; this.parts = new Map(); }
+  each(off, len, f) { for (let p = 0; p < len;) { const i = Math.floor((off + p) / 262144), a = (off + p) % 262144, n = Math.min(262144 - a, len - p); f(i, a, n, p); p += n; } }
+  // A copy, unlike an array's subarray: for reading only.
+  subarray(from, to = this.length) {
+    const out = new Uint8Array(Math.max(0, Math.min(to, this.length) - from));
+    this.each(from, out.length, (i, a, n, p) => { const b = this.parts.get(i); if (b) out.set(b.subarray(a, a + n), p); });
+    return out;
+  }
+  slice(from, to) { return this.subarray(from, to); }
+  set(bytes, off = 0) {
+    if (off < 0 || off + bytes.length > this.length) throw new RangeError('write past the end of the disk');
+    this.each(off, bytes.length, (i, a, n, p) => { let b = this.parts.get(i); if (!b) this.parts.set(i, b = new Uint8Array(262144)); b.set(bytes.subarray(p, p + n), a); });
+  }
+  fill(v, from, to) { this.set(new Uint8Array(to - from).fill(v), from); }
+}
+// A read-only disk in a Blob, which the browser keeps outside the page's memory.
+function blobDisk(blob) {
+  const PIECE = 262144, KEEP = 192, cache = new Map(), load = async (i) => {
+    for (let t = 0; ; t++) try { return new Uint8Array(await blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer()); } catch (e) { if (t > 2) throw e; await new Promise((ok) => setTimeout(ok, 100 << t)); }
+  };
+  const piece = (i) => {
+    let b = cache.get(i); if (b) cache.delete(i); else { b = load(i).then((x) => { if (cache.get(i) === b) cache.set(i, x); return x; }, (e) => { cache.delete(i); throw e; }); }
+    cache.set(i, b); if (cache.size > KEEP) cache.delete(cache.keys().next().value); return b;
+  };
+  return {
+    capacity: blob.size,
+    async read(offset, target) {
+      const len = Math.max(0, Math.min(target.byteLength, blob.size - offset)), last = Math.floor((offset + len - 1) / PIECE);
+      for (let p = 0; p < len;) {
+        const i = Math.floor((offset + p) / PIECE), a = (offset + p) % PIECE, n = Math.min(PIECE - a, len - p); let b = piece(i);
+        if (i === last && (i + 1) * PIECE < blob.size) { const next = piece(i + 1); if (next.catch) next.catch(() => {}); }
+        if (b.then) b = await b; target.set(b.subarray(a, a + n), p); p += n;
+      }
+      return len;
+    },
+    write: () => { throw new Error('this disk is read-only'); },
+    flush: () => {},
+  };
+}
+
+// Downloaded container images: the finished disk in Cache Storage, one small
+// record per name in localStorage (console.html lists and deletes them).
+const IMAGE_CACHE = 'lot-container-images-v1';
+const imageKey = (digest) => './container-image/' + digest.replace(':', '-');
+async function lotImageDisk(ref, slirp, { say, refresh, onProgress = () => {} }) {
+  const name = LotOci.parseRef(ref).name, recKey = 'lot.oci.' + name;
+  let cache = null; try { cache = await caches.open(IMAGE_CACHE); } catch (_) {}
+  let rec = null; try { rec = JSON.parse(localStorage.getItem(recKey)); } catch (_) {}
+  const load = async (rec) => {
+    const hit = rec && cache && await cache.match(imageKey(rec.digest));
+    if (!hit) return null;
+    setDlProgress('loading ' + name + ' (kept in this browser)', 0, 0);
+    const disk = await hit.blob();
+    return disk.size === rec.size ? { name, config: rec.config, digest: rec.digest, disk } : null;
+  };
+  if (!refresh) { const have = await load(rec); if (have) return have; }
+  say('looking up ' + name + ' ...');
+  const http = (url, o) => slirp.streamGet(url, o);
+  let resolved;
+  try { resolved = await LotOci.resolve(ref, { http }); }
+  catch (e) { const have = refresh && await load(rec); if (have) { say('could not check for a newer version (' + e.message + '), using the one kept here', 33); return have; } throw e; }
+  if (rec && rec.digest === resolved.m.digest) { const have = await load(rec); if (have) return have; }
+  const t0 = performance.now();
+  const im = await LotOci.pull(ref, { http, resolved, progress: (p) => {
+    if (p.phase === 'build') setDlProgress('unpacking ' + name, 0, 0); else setDlProgress('downloading ' + name, p.done, p.total);
+    onProgress(p.done, p.total);
+  } });
+  say(`downloaded ${fmtMB(im.download)} in ${((performance.now() - t0) / 1000).toFixed(0)} s`);
+  if (cache) {
+    try {
+      await cache.put(imageKey(im.digest), new Response(im.disk, { headers: { 'content-type': 'application/octet-stream' } }));
+      localStorage.setItem(recKey, JSON.stringify({ name, digest: im.digest, size: im.disk.size, download: im.download, config: im.config, created: im.created, pulled: Date.now() }));
+      if (rec && rec.digest !== im.digest) await cache.delete(imageKey(rec.digest));
+      const kept = await load({ digest: im.digest, size: im.disk.size, config: im.config }); if (kept) return kept;
+    } catch (e) { say('not kept for next time: ' + (e.message || e), 33); }
+  }
+  return im;
+}
+
 function fmtMB(b) { return (b / 1048576).toFixed(b >= 10485760 ? 0 : 1) + ' MB'; }
 function showDlProgress() { const p = $('dl-progress'); if (p) p.hidden = false; }
 function hideDlProgress() { const p = $('dl-progress'); if (p) { p.hidden = true; p.classList.remove('indet'); } }
@@ -3522,6 +3688,11 @@ function setDlProgress(label, loaded, total) {
     if (lab) lab.textContent = label + (loaded ? ' · ' + fmtMB(loaded) : '');
   }
 }
+
+// What this container is doing, sent along with its heartbeats.
+// The echo of the start command; a narrow terminal breaks it over two lines.
+const lotStarted = new RegExp([...'/run/lot/start'].join('(?:\\s|\\x1b\\[[\\d;?]*[A-Za-z])*') + '\\r?\\n');
+let lotState = { state: new URLSearchParams(location.search).has('docker') ? 'starting' : 'running' }, lotStateTail = '';
 
 // ── guest I/O ──────────────────────────────────────────────────────────────────
 // Send raw bytes to the guest console (host → guest keyboard input).
@@ -3581,9 +3752,22 @@ async function doBoat() {
         } catch (_) {}
       }
       if (window.__lotBootCmds && window.__lotBootCmds.length) lotWatchPrompt(chunk);
+      if (lotState.state !== 'running' || lotState.ports) lotWatchState(chunk);
       term.write(chunk);
     },
   });
+
+  // A container's start script reports on the terminal; the managers show it.
+  const lotStateDecoder = new TextDecoder();
+  function lotWatchState(chunk) {
+    lotStateTail = (lotStateTail + ((chunk instanceof Uint8Array) ? lotStateDecoder.decode(chunk.slice(), { stream: true }) : String(chunk))).slice(-4000);
+    let m;
+    while ((m = /\[container\] \S+ (?:(is ready on|is running)|(?:stopped|exited) with code (\d+))[^\n]*\n/.exec(lotStateTail))) {
+      lotStateTail = lotStateTail.slice(m.index + m[0].length);
+      lotState = { ...lotState, ...(m[1] ? { state: 'running' } : { state: 'exited', code: +m[2] }) };
+    }
+    if (lotState.state === 'starting' && lotState.interactive && lotStarted.test(lotStateTail)) lotState = { ...lotState, state: 'running' };
+  }
 
   // ?cmd= runner: the shell's first prompt ("/ # ") is the boot-done signal.
   // Debounced because the prompt can be redrawn (stty resize, rc respawn);
@@ -3664,7 +3848,7 @@ async function doBoat() {
   let lotHosts = lotParams.get('hosts') || '';
   if (!/^[A-Za-z0-9.,:_-]*$/.test(lotHosts)) lotHosts = '';
   // ?name= labels this container (heartbeats / manager GUI).
-  let lotName = (lotParams.get('name') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  let lotName = (lotParams.get('name') || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 63);
   if (!lotName) lotName = 'lot-' + Math.random().toString(36).slice(2, 6);
 
   // ── Debug beacon (?beacon=<sid>) — lifecycle telemetry to /api/beacon for
@@ -3692,6 +3876,17 @@ async function doBoat() {
     setInterval(() => lotBeacon('alive', {
       term: String(window.__lotTermTail || '').replace(/[\r\x00-\x1f]+/g, ' ').slice(-350),
     }), 1000);
+  }
+  // ?docker=<image> runs a real container image (lot-oci.js + kx86): the page
+  // downloads it from its registry, keeps it in this browser, and the guest
+  // runs its program. ?rc=<id> names the settings the console stored for it
+  // (command, variables, ...), which stay out of the address because they may
+  // hold passwords; ?args= is the command when typing the address by hand.
+  const dockerRef = lotParams.get('docker') || '';
+  let dockerOpts = {};
+  if (dockerRef) {
+    try { dockerOpts = JSON.parse(localStorage.getItem('lot.run.' + (lotParams.get('rc') || '').replace(/[^a-z0-9]/g, '')) || '{}') || {}; } catch (_) {}
+    try { if (lotParams.get('args')) dockerOpts.cmd = LotOci.splitArgs(lotParams.get('args')); } catch (_) {}
   }
   // ?image= is either a package list ("redis" / "redis,python3" → the guest
   // apk-installs + autostarts via /etc/lot-services.conf) or "@name" — a
@@ -4046,10 +4241,11 @@ async function doBoat() {
         throw new Error('lean data sha mismatch after refetch');
       }
     }
-    const out = new Uint8Array(man.size);
+    const out = dockerRef ? new SparseBytes(man.size) : new Uint8Array(man.size);
     let off = 0;
     for (const [o, l] of man.extents) { out.set(data.subarray(off, off + l), o); off += l; }
-    if (out.length < 0x43A || out[0x438] !== 0x53 || out[0x439] !== 0xEF) {
+    const magic = out.subarray(0x438, 0x43A);
+    if (magic[0] !== 0x53 || magic[1] !== 0xEF) {
       throw new Error('lean image: bad ext4 magic after reassembly');
     }
     window.__lotBaseSha = man.sha256;   // committed overlays bind to this
@@ -4223,7 +4419,7 @@ async function doBoat() {
   // Sized for the largest package the CDN can carry (GitHub Pages caps files
   // at 100 MB; rustc is 88 MB) plus the 8 KB control header. The pages are
   // only committed when a tarball is written, so an idle tab pays nothing.
-  window.__pkgDropBytes = window.__pkgDropBytes || new Uint8Array(100 * 1024 * 1024 + 8192);
+  window.__pkgDropBytes = window.__pkgDropBytes || new (dockerRef ? SparseBytes : Uint8Array)(100 * 1024 * 1024 + 8192);
   const pkgDropBytes = window.__pkgDropBytes;
   // Block-channel package requests — NO TCP anywhere in the install path.
   // The guest writes "LOTREQ <nonce> <file>\n" into block 0 of /dev/vdb; this
@@ -4312,7 +4508,7 @@ async function doBoat() {
     const hb = () => {
       try {
         mgmt.postMessage({ type: 'hb', id: hbId, name: lotName, ip: lotGuestIp,
-                           image: lotImage || 'lean', up: Date.now() - bootT });
+                           image: dockerRef || lotImage || 'lean', ...lotState, up: Date.now() - bootT });
       } catch (_) {}
     };
     setInterval(hb, 3000); hb();
@@ -4356,13 +4552,64 @@ async function doBoat() {
     'ip=' + lotGuestIp + '::192.168.86.1:255.255.255.0::eth0:off', 'lot_ip=' + lotGuestIp,
     ...(lotHosts ? ['lot_hosts=' + lotHosts] : []), ...(lotSvcs ? ['lot_svc=' + lotSvcs] : []), ...(lotRun ? ['lot_run=' + lotRun] : []),
     'lot_epoch=' + Math.floor(Date.now() / 1000), 'lot_tty=' + term.rows + 'x' + term.cols];
+  // ?docker=: the image as /dev/vdc, the emulator and run settings as /dev/vdd.
+  const roDisk = (bytes) => blockDevice({
+    capacity: bytes.byteLength,
+    read: (offset, target) => {
+      const n = Math.max(0, Math.min(target.byteLength, bytes.byteLength - offset));
+      target.set(bytes.subarray(offset, offset + n));
+      return n;
+    },
+    write: () => { throw new Error('this disk is read-only'); },
+    flush: () => {},
+  });
+  const dockerDevs = [];
+  lotState = { state: dockerRef ? 'starting' : 'running' };
+  if (dockerRef) {
+    const say = (t, c = 36) => term.write(`\r\n\x1b[${c}m[container] ${t}\x1b[0m`);
+    try {
+      const im = await lotImageDisk(dockerRef, slirp, { say, refresh: lotParams.has('pull'), onProgress: (done, total) => { lotState = { state: 'downloading', done, total }; } });
+      lotState = { state: 'starting', ports: LotOci.ports(im.config, dockerOpts) };
+      // Files a Compose project puts into the container: text, or kept by dockerontab.html in the cache.
+      for (const f of dockerOpts.files || []) {
+        if (f.text !== undefined) f.data = new TextEncoder().encode(f.text);
+        else { const r = await (await caches.open('lot-project-files-v1')).match(f.url); if (!r) throw new Error('a project file is gone: ' + f.to); f.data = new Uint8Array(await r.arrayBuffer()); }
+        if (!f.mode) f.mode = f.data[0] === 35 && f.data[1] === 33 ? 0o755 : 0o644;
+      }
+      const kx = new Uint8Array(await fetchBootImage('./linux-dist/kx86', (b) => {
+        if (b[0] !== 0 || b[1] !== 0x61 || b[2] !== 0x73 || b[3] !== 0x6D) throw new Error('not a wasm program');
+      }, 'x86-64 emulator'));
+      // The agent in the container answers the managers (files, logs, shells).
+      const token = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
+      dockerOpts.token = token; window.__lotAgent = { port: 61099, token };
+      // Volumes: /dev/vde and up, one disk each, however often it is mounted.
+      const vols = new Map(); window.__lotVolumes = { stopSignal: im.config.StopSignal || '', list: vols, release: () => Promise.all([...vols.values()].map((v) => v.release())), acquire: () => Promise.all([...vols.values()].map((v) => v.acquire())) };
+      for (const v of dockerOpts.volumes || []) {
+        if (!vols.has(v.name)) { if (vols.size > 19) throw new Error('too many volumes'); vols.set(v.name, await LotVolume.open(v.name, { onError: (e) => { lotState = { ...lotState, trouble: e || undefined }; if (e) say(e + '\r\n', 31); } })); }
+        v.dev = 'vd' + String.fromCharCode(101 + [...vols.keys()].indexOf(v.name));
+      }
+      const lot = LotOci.lotDisk({ kx86: kx, config: im.config, name: lotName, opts: dockerOpts });
+      hideDlProgress();
+      dockerDevs.push(blockDevice(blobDisk(im.disk)), roDisk(lot), ...[...vols.values()].map((v) => blockDevice(v)));
+      lotState.interactive = dockerOpts.interactive !== undefined ? dockerOpts.interactive : LotOci.isInteractive(im.config, LotOci.runSpec(im.config, dockerOpts).argv);
+      window.__lotBootCmds = [LotOci.BOOT_CMD, ...(window.__lotBootCmds || [])];
+      // A port that usually speaks HTTP opens as a web page by itself.
+      const web = lotParams.has('noweb') ? 0 : LotOci.ports(im.config).find((p) => [80, 3000, 5000, 8000, 8080, 8081, 8888, 9000].includes(p));
+      if (web && !window.__lotWebAuto && window.__lotWebOn) window.__lotWebAuto = () => window.__lotWebOn(web);
+      say(`${im.name} · ${fmtMB(im.disk.size)}\r\n`);
+    } catch (e) {
+      hideDlProgress();
+      say(`cannot run ${dockerRef}: ${e.message}\r\n`, 31);
+      lotState = { state: 'failed', error: String(e.message || e) };
+    }
+  }
   // ?xdisk=<same-origin path>: an extra READ-ONLY disk image as /dev/vdc, for
   // images too big for the rootfs or a package (the x86 Chromium spike root:
   // `mount -o ro /dev/vdc /opt/x86`). Writes are refused; nothing persists.
   // Cached like the rootfs (Cache Storage, keyed by the server's ETag), so
   // the ~470 MB Chromium disk downloads once per image version.
   let xDiskDev = null;
-  const xDiskPath = lotParams.get('xdisk');
+  const xDiskPath = dockerRef ? null : lotParams.get('xdisk');
   if (xDiskPath && /^[A-Za-z0-9._\/-]+$/.test(xDiskPath) && !xDiskPath.includes('..')) {
     try {
       const xBytes = new Uint8Array(await fetchBootImage('./' + xDiskPath.replace(/^\/+/, ''), (b) => {
@@ -4389,8 +4636,9 @@ async function doBoat() {
   try {
     // Plugin order = virtio device order: the rootfs must stay /dev/vda.
     machine = await bootMachine({ cpus: 1, args: lotArgs, initcpio, memoryMiB: lotMemMiB,
+                                  commonMemory: !!(dockerRef || xDiskDev),   // only x86 programs use it
                                   plugins: [consoleDev, entropyDev, blockDev, pkgDropDev, netDev,
-                                            ...(xDiskDev ? [xDiskDev] : [])] });
+                                            ...(xDiskDev ? [xDiskDev] : []), ...dockerDevs] });
   } catch (err) {
     hideDlProgress();
     setStatus('boot failed', 'err');
@@ -6566,7 +6814,9 @@ const guestWeb = (() => {
   // stallMs must stay generous: a guest connection routinely pauses 5-15 s
   // mid-transfer and then resumes (measured — a 5 s cutoff turned a load
   // that succeeded into 47 retries), so only a 20 s silence counts as dead.
-  function oneShot(port, reqBytes, timeoutMs, stallMs = 20000) {
+  // A server that has the whole request but has not answered yet is working:
+  // asking again would only start the same work twice, so it gets 2 minutes.
+  function oneShot(port, reqBytes, timeoutMs, stallMs = 20000, seen = {}) {
     return new Promise((resolve) => {
       const slirp = window.__slirp;
       if (!slirp) { resolve(null); return; }
@@ -6574,7 +6824,9 @@ const guestWeb = (() => {
       const started = performance.now(); let lastData = started;
       const watchdog = setInterval(() => {
         const now = performance.now();
-        if (now - lastData > stallMs || now - started > timeoutMs) fin(true);
+        if (conn && conn.handshakeDone && !conn.pendingData.length && !conn.sendQueue.length && !conn.unacked.length) seen.request = true;
+        const working = seen.request && !total;
+        if (now - lastData > (working ? 120000 : stallMs) || now - started > timeoutMs + (seen.request ? 120000 : 0)) fin(true);
         // Mid-exchange silence > 1 s: the guest may have parked with the next
         // segment (or our ACK) undelivered — unpark it (harmless if awake).
         else if (now - lastData > 1000) { try { window.__lotConsoleKick && window.__lotConsoleKick(); } catch (_) {} }
@@ -6621,7 +6873,7 @@ const guestWeb = (() => {
         },
         close() { fin(false); },          // guest closed cleanly — no RST
       };
-      slirp.injectConnect(port, adapter);
+      const conn = slirp.injectConnect(port, adapter);
       // injectConnect sets adapter.onmessage synchronously and buffers until
       // the TCP handshake completes.
       if (adapter.onmessage) adapter.onmessage({ data: reqBytes.buffer.slice(reqBytes.byteOffset, reqBytes.byteOffset + reqBytes.byteLength) });
@@ -6670,8 +6922,9 @@ const guestWeb = (() => {
     if (bodyU8 && bodyU8.length) { req = new Uint8Array(hb.length + bodyU8.length); req.set(hb); req.set(bodyU8, hb.length); }
     // Cold injected connections need a retry or two (gateway ARP ~1.5 s).
     for (let attempt = 0; attempt < 10; attempt++) {
-      const raw = await oneShot(port, req, 60000);
+      const seen = {}, raw = await oneShot(port, req, 60000, 20000, seen);
       if (raw) { const r = parseResponse(raw); if (r && r.status >= 100) return r; }
+      if (seen.request && method !== 'GET' && method !== 'HEAD') return null;   // it may have been carried out
       stats.retries++; progress();
       await new Promise((x) => setTimeout(x, 150));
     }
@@ -6688,10 +6941,33 @@ const guestWeb = (() => {
     } catch (_) { return loc; }
   }
 
+  // Apps such as WordPress write their own full address (http://127.0.0.1/x, from
+  // the Host header) into pages, and in the browser that is another machine.
+  // Pages get the proxy's address instead; what the browser sends back (form
+  // fields, queries, saved posts) gets the app's own again.
+  const ESC = [(u) => u, (u) => u.replace(/\//g, '\\/'), encodeURIComponent];   // plain, in JSON strings, in queries
+  const quote = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function swapAddress(text, port, prefix, toPage) {
+    const page = location.origin + prefix, app = 'http://127.0.0.1' + (port === 80 ? '' : ':' + port);
+    for (const esc of ESC) {
+      const colon = esc === encodeURIComponent ? '%3A' : ':';
+      text = toPage ? text.replace(new RegExp(quote(esc('http://127.0.0.1')) + (port === 80 ? '(?:' + colon + '80)?' : colon + port) + '(?!\\d|\\.\\d|' + colon + '\\d)', 'gi'), () => esc(page))
+                    : text.replace(new RegExp(quote(esc(page)) + '(?!\\d)', 'gi'), () => esc(app));
+    }
+    return text;
+  }
+  // The same on bytes, whatever their encoding.
+  function swapBytes(u8, port, prefix, toPage) {
+    let t = ''; for (let i = 0; i < u8.length; i += 32768) t += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
+    const n = swapAddress(t, port, prefix, toPage); if (n === t) return u8;
+    const o = new Uint8Array(n.length); for (let i = 0; i < n.length; i++) o[i] = n.charCodeAt(i); return o;
+  }
+
   async function handle(msg) {
-    const { port, method, path, mode, headers, body, prefix } = msg;
+    const { port, method, mode, headers, prefix } = msg; let { path, body } = msg;
+    if (prefix) { path = swapAddress(path, port, prefix, false); if (body && body.byteLength < 2 ** 25) body = swapBytes(new Uint8Array(body), port, prefix, false); }
     const jar = jars.get(port) || jars.set(port, new Map()).get(port);
-    const fwd = [];
+    const fwd = ['User-Agent: ' + navigator.userAgent];   // not in a worker's request headers; WordPress picks its editor by it
     for (const k of ['content-type', 'accept', 'accept-language', 'if-none-match', 'if-modified-since', 'x-requested-with', 'range']) {
       if (headers && headers[k]) fwd.push(k + ': ' + headers[k]);
     }
@@ -6753,6 +7029,7 @@ const guestWeb = (() => {
     if (r.headers['location'] && mode === 'navigate') {
       out.push(['location', (prefix || '/guest/' + port) + toGuestPath(r.headers['location'], curPath)]);
     }
+    if (prefix && r.status !== 206 && r.body.length < 2 ** 24 && /^text\/|json|javascript|xml/i.test(r.headers['content-type'] || '')) r.body = swapBytes(r.body, port, prefix, true);
     mirrorCookies(port, prefix);   // also cookies set by an earlier request (the ?web probe has no prefix)
     return { status: r.status, headers: out, finalPath: curPath, body: r.body.length ? r.body.slice().buffer : null };
   }
@@ -6990,8 +7267,16 @@ $('wv-reload').onclick = () => {
     btn.onclick = () => document.body.classList.toggle('kiosk');
     document.body.appendChild(btn);
   }
-  if (webPort > 0 && webPort < 65536) {
-    window.__lotWebAuto = async () => {
+  // dockerontab.html switches its frames between the terminal and the web view.
+  let shownPort = 0;
+  window.__lotRerun = () => { lotState = { ...lotState, state: 'starting' }; lotStateTail = ''; guestSend('/run/lot/start'); };
+  window.__lotShow = (what, port) => {
+    const web = what === 'web' && port > 0;
+    $('web-view').hidden = !web; $('term').hidden = web;
+    if (web && port !== shownPort) { shownPort = port; $('wv-port').value = String(port); wvOpen(); }
+    if (!web) { try { term.focus(); } catch (_) {} }
+  };
+  window.__lotWebOn = async (webPort) => {
       term.write('\r\n\x1b[36m[wasm-shell] waiting for a web server on guest :' + webPort + ' …\x1b[0m\r\n');
       const probe = { type: 'guest-proxy', port: webPort, method: 'GET', path: '/', mode: 'navigate', headers: {}, prefix: '' };
       for (let i = 0; i < 120; i++) {
@@ -7005,8 +7290,8 @@ $('wv-reload').onclick = () => {
       $('web-view').hidden = false;
       $('term').hidden = true; $('x-view').hidden = true; $('cgi-view').hidden = true;
       wvOpen();
-    };
-  }
+  };
+  if (webPort > 0 && webPort < 65536) window.__lotWebAuto = () => window.__lotWebOn(webPort);
 }
 
 // ── ?x: open the X display panel by itself ──────────────────────────────────

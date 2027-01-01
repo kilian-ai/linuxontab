@@ -74,6 +74,21 @@
     </div>
   </div>
 
+  <h2>Run a Docker image</h2>
+  <div class="panel">
+    <div class="runform">
+      <label>image <input id="d-ref" size="26" placeholder="redis:alpine" list="d-known" autocapitalize="off" spellcheck="false"></label>
+      <datalist id="d-known"></datalist>
+      <label>name <input id="d-name" size="10" placeholder="auto"></label>
+      <label>command <input id="d-cmd" size="22" placeholder="the image's own" spellcheck="false"></label>
+      <button id="d-go">Run ▸</button>
+    </div>
+    <label class="up" for="d-env" style="display:block;margin-top:10px">environment variables, one NAME=value per line</label>
+    <textarea id="d-env" spellcheck="false" style="height:52px"></textarea>
+    <div class="up" style="margin-top:8px">Any public linux/amd64 image from Docker Hub or another registry, unmodified. It is downloaded once and kept in this browser.
+      Try <span id="d-try"></span></div>
+  </div>
+
   <h2>Images</h2>
   <div class="panel">
     <table>
@@ -82,7 +97,7 @@
     </table>
   </div>
 
-  <h2>Docker Hub <span class="badge">top images</span></h2>
+  <h2>Docker Hub favourites <span class="badge">native builds</span></h2>
   <div class="panel">
     <table>
       <thead><tr><th>image</th><th>runs</th><th>size</th><th></th></tr></thead>
@@ -108,6 +123,7 @@
 
   <div id="msg"></div>
 
+<script src="./lot-oci.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -299,9 +315,7 @@ const DOCKERHUB = [
   { name: 'hello-world', runs: 'lean', image: '', extra: { cmd: HELLO },
     what: 'prints a hello message' },
 ];
-const DOCKERHUB_MISSING = 'not here yet: ubuntu (glibc), mongo, mysql and mariadb (multi-process servers ' +
-  'with shared memory), traefik and golang (Go runtime), openjdk, elasticsearch and sonarqube (JVM), ' +
-  'rabbitmq (Erlang), docker (needs a container runtime)';
+const DOCKERHUB_MISSING = 'These are fast native builds. For the original image, or one that is not listed, use "Run a Docker image" above.';
 function renderDockerHub() {
   const tb = $('dockerhub');
   tb.innerHTML = '';
@@ -312,6 +326,60 @@ function renderDockerHub() {
   $('dockerhub-missing').textContent = DOCKERHUB_MISSING;
 }
 renderDockerHub();
+
+// ── Docker images (lot-oci.js in the container tab does the work) ───────────
+const DOCKER_TRY = [
+  { ref: 'redis:alpine' }, { ref: 'postgres:17-alpine', env: 'POSTGRES_PASSWORD=postgres' }, { ref: 'nginx:alpine' },
+  { ref: 'ubuntu' }, { ref: 'python:3-alpine' }, { ref: 'node:22-alpine' },
+];
+for (const t of DOCKER_TRY) {
+  const b = document.createElement('button');
+  b.textContent = t.ref;
+  b.onclick = () => { $('d-ref').value = t.ref; $('d-env').value = t.env || ''; $('d-cmd').value = ''; $('d-ref').focus(); };
+  $('d-try').append(b, ' ');
+}
+function pulledImages() {
+  const out = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k.startsWith('lot.oci.')) { try { out.push(JSON.parse(localStorage.getItem(k))); } catch (_) {} }
+  }
+  return out.sort((a, b) => a.name < b.name ? -1 : 1);
+}
+async function deletePulled(im) {
+  localStorage.removeItem('lot.oci.' + im.name);
+  if (!pulledImages().some((x) => x.digest === im.digest)) {
+    try { await (await caches.open('lot-container-images-v1')).delete('./container-image/' + im.digest.replace(':', '-')); } catch (_) {}
+  }
+}
+// Settings travel through localStorage, not the address: they may hold
+// passwords. Old ones are dropped after a week.
+for (let i = localStorage.length - 1; i >= 0; i--) {
+  const k = localStorage.key(i);
+  if (k && k.startsWith('lot.run.')) { try { if (Date.now() - JSON.parse(localStorage.getItem(k)).at > 7 * 864e5) localStorage.removeItem(k); } catch (_) { localStorage.removeItem(k); } }
+}
+function runDocker(ref, { name, cmd, env, update } = {}) {
+  let r, argv;
+  try { r = LotOci.parseRef(ref); argv = LotOci.splitArgs(cmd || ''); } catch (e) { msg(e.message); return; }
+  const vars = (env || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const bad = vars.find((l) => !/^[A-Za-z_][A-Za-z0-9_.-]*=/.test(l));
+  if (bad) { msg('not a NAME=value line: ' + bad.split('=')[0]); return; }
+  const taken = new Set([...containers.values()].map(c => c.name));
+  const base = (name || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 28) || r.repo.split('/').pop().replace(/[^a-z0-9-]/g, '-');
+  let n = base, i = 2;
+  while (taken.has(n) || (owned.has(n) && !owned.get(n).closed)) n = base + '-' + i++;
+  const extra = { docker: r.name };
+  if (argv.length || vars.length) {
+    const rc = Math.random().toString(36).slice(2, 12);
+    localStorage.setItem('lot.run.' + rc, JSON.stringify({ at: Date.now(), cmd: argv, env: vars }));
+    extra.rc = rc;
+  }
+  if (update) extra.pull = '';
+  const ip = nextFreeIp();
+  if (launch(n, ip, '', { [n]: ip }, extra)) { msg('launched ' + n + ' @ ' + ip + ' (' + r.name + ')'); return true; }
+}
+$('d-go').onclick = () => { if (runDocker($('d-ref').value, { name: $('d-name').value, cmd: $('d-cmd').value, env: $('d-env').value })) $('d-name').value = ''; };
+for (const id of ['d-ref', 'd-name', 'd-cmd']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') $('d-go').click(); });
 
 const imgDb = () => new Promise((res, rej) => {
   const rq = indexedDB.open('lot-images', 1);
@@ -410,7 +478,8 @@ async function renderImages(force) {
     const committed = await committedImages().catch(() => []);
     const localNames = new Set(committed.map(i => i.name));
     const relayOnly = relayImages.filter(ri => !localNames.has(ri.name));
-    const sig = BUILTINS.join(',') + '#' +
+    const pulled = pulledImages();
+    const sig = pulled.map(i => i.name + i.digest).join(',') + '#' + BUILTINS.join(',') + '#' +
       committed.map(i => i.name + ':' + i.data.byteLength).sort().join(',') + '#' +
       relayOnly.map(i => i.name + ':' + i.size).sort().join(',');
     if (!force && sig === imagesSig) return;
@@ -419,6 +488,19 @@ async function renderImages(force) {
     const tb = $('images'), sel = $('r-image');
     const keep = sel.value;                       // survive the rebuild
     tb.innerHTML = ''; sel.innerHTML = '';
+    $('d-known').replaceChildren(...pulled.map((i) => new Option('', i.name)));
+    for (const im of pulled) {
+      const up = document.createElement('button');
+      up.textContent = 'update'; up.title = 'run it after checking the registry for a newer version';
+      up.onclick = () => runDocker(im.name, { update: true });
+      const del = document.createElement('button');
+      del.textContent = 'delete'; del.className = 'danger';
+      del.onclick = async () => { await deletePulled(im); renderImages(true); };
+      const row = imageRow(im.name, 'docker', (im.size / 1048576).toFixed(0) + ' MB', [up, del]);
+      row.dataset.run = '1'; row.title = 'fill in the form above with this image';
+      row.onclick = (e) => { if (!e.target.closest('button')) { $('d-ref').value = im.name; $('d-ref').focus(); } };
+      tb.appendChild(row);
+    }
     for (const b of BUILTINS) {
       tb.appendChild(imageRow(b, 'builtin', 'on demand', null, b === 'lean' ? '' : b, b,
         BUILTIN_CMDS[b] ? { cmd: BUILTIN_CMDS[b] } : undefined));

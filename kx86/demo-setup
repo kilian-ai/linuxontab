@@ -1,0 +1,16 @@
+#!/bin/sh
+# In the guest, after: mount -t ext4 -o ro /dev/vdc /opt/x86
+# Puts the x86-64 programs of the kx86 test disk on PATH.
+X=/opt/x86; B=/usr/local/bin; mkdir -p $B; ip link set lo up 2>/dev/null
+# Node gives each connection attempt 250 ms by default, too little here (ETIMEDOUT).
+O='export NODE_OPTIONS="--network-family-autoselection-attempt-timeout=10000 $NODE_OPTIONS"'
+w() { { echo '#!/bin/sh'; echo "export KX86_ROOT=$X/root PATH=$B:\$PATH"; case $1 in n*) echo "$O";; esac; echo "exec $X/kx86 $2 \"\$@\""; } > $B/$1; chmod 755 $B/$1; }
+w node $X/root/usr/bin/node
+w npm "$X/root/usr/bin/node $X/root/usr/lib/node_modules/npm/bin/npm-cli.js"
+w npx "$X/root/usr/bin/node $X/root/usr/lib/node_modules/npm/bin/npx-cli.js"
+w qjs "$X/qjs --std"
+w sqlite-bench $X/sqlite-bench
+# Let the kernel start any x86-64 program through kx86. Dynamic ones also need KX86_ROOT.
+M=/proc/sys/fs/binfmt_misc; [ -e $M/register ] || mount -t binfmt_misc none $M 2>/dev/null
+[ -e $M/x86_64 ] || echo ':x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:'$X'/kx86:' > $M/register
+echo "kx86 ready: x86-64 node, npm, npx, qjs and sqlite-bench. Other static x86-64 programs run as usual: ./program"

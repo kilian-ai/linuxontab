@@ -1687,6 +1687,25 @@ function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate
     }
   }
 }
+var is_v8 = /Chrome|Node\.js/.test(globalThis.navigator?.userAgent ?? "");
+function release_unused_memories() {
+  if (!is_v8) return;
+  try {
+    new ArrayBuffer(512 * 2 ** 20).transfer?.(0);
+  } catch {
+  }
+}
+function allocate_user_memory(initial_pages, maximum_pages) {
+  for (let i = 0; is_v8 && i < 30; i++) {
+    try {
+      return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
+    } catch {
+      release_unused_memories();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+  return allocate_shared_memory(initial_pages, maximum_pages);
+}
 function memory_bytes(memory, address, length) {
   try {
     const buffer = memory.buffer;
@@ -1884,6 +1903,7 @@ function table_call_adapter(f, fpcast) {
 }
 function user_imports({
   kernel_memory,
+  shm,
   get_kernel_instance,
   parent_user: parent,
   fork_rewind = null,
@@ -1928,6 +1948,7 @@ function user_imports({
     throw new Error("_start reached the end without exiting");
   }
   let call_entry = call_start;
+  let replaced_memory = false;
   let pendingFork = null;
   const spGlobal = () => {
     const g = instance?.exports?.__stack_pointer;
@@ -2058,13 +2079,13 @@ function user_imports({
       return -ENOEXEC;
     }
     for (const imp of WebAssembly.Module.imports(module)) {
-      const ok = imp.module === "env" && (imp.name === "memory" && imp.kind === "memory" || imp.name === "__indirect_function_table" && imp.kind === "table");
+      const ok = imp.module === "env" && (imp.name === "memory" && imp.kind === "memory" || imp.name === "lot_shm" && imp.kind === "memory" && shm !== void 0 || imp.name === "__indirect_function_table" && imp.kind === "table");
       if (!ok) return -ENOEXEC;
     }
     let loaded;
     try {
       loaded = new WebAssembly.Instance(module, {
-        env: { memory: context.memory, __indirect_function_table: table }
+        env: { memory: context.memory, __indirect_function_table: table, ...shm && { lot_shm: shm } }
       });
     } catch (_) {
       return -ENOEXEC;
@@ -2088,8 +2109,9 @@ function user_imports({
       if (nr === NR_LOT_WASM_LOAD) return lot_wasm_load(arg0 >>> 0, arg1 >>> 0);
       if (nr === NR_CLONE && arg0 === SIGCHLD && arg1 === 0 && arg2 === 0 && asyncify()?.asyncify_get_state) return raw_clone_fork();
       const copying_vfork = nr === NR_CLONE && arg2 & CLONE_VFORK && arg2 & CLONE_VM && asyncify()?.asyncify_get_state && !instance?.exports?.__lot_clone_sets_sp;
+      const entry_fork = nr === NR_CLONE && arg0 !== 0 && !(arg2 & CLONE_VM);
       const original_instance = instance;
-      const ret = copying_vfork ? clone_with_copy(arg0, arg1, arg2, arg3, arg4, arg5) : kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
+      const ret = copying_vfork || entry_fork ? clone_with_copy(arg0, arg1, arg2, arg3, arg4, arg5) : kernel_instance.exports.syscall(nr, arg0, arg1, arg2, arg3, arg4, arg5);
       if (instance !== original_instance) {
         call_entry = call_start;
         throw HALT_USER;
@@ -2147,8 +2169,11 @@ function user_imports({
   function instantiate(fresh_memory) {
     if (fresh_memory) {
       assert(pending);
+      for (const old of [context, parent]) if (old && old !== pending) drop_memory(old);
+      forkScratch = null;
       context = pending;
       pending = null;
+      replaced_memory = true;
     }
     assert(context);
     instance = create_instance(context);
@@ -2223,7 +2248,7 @@ function user_imports({
         if (maximum < minimum) return -12;
         let allocated;
         try {
-          allocated = allocate_shared_memory(minimum, maximum);
+          allocated = allocate_user_memory(minimum, maximum);
         } catch {
           return -12;
         }
@@ -2244,7 +2269,13 @@ function user_imports({
           try {
             call_entry();
           } catch (error) {
-            if (error === HALT_USER) continue;
+            if (error === HALT_USER) {
+              if (replaced_memory) {
+                replaced_memory = false;
+                release_unused_memories();
+              }
+              continue;
+            }
             if (error === HALT_KERNEL) throw error;
             const a = asyncify();
             if (pendingFork && a?.asyncify_get_state?.() === 1) {
@@ -2458,11 +2489,25 @@ function user_imports({
     }
   };
 }
+function drop_memory(context) {
+  context.memory = void 0;
+}
+function copy_user_context(original) {
+  const source = memory_bytes(original.memory, 0);
+  if (!source) throw new RangeError("invalid source memory");
+  const copied = allocate_user_memory(source.byteLength / 65536, original.maximum_pages);
+  const destination = memory_bytes(copied.memory, 0, source.byteLength);
+  if (!destination) throw new RangeError("invalid destination memory");
+  destination.set(source);
+  console.debug("[user-memory] " + (self.name || "?") + " fork copy pages=" + source.byteLength / 65536 + " parent max=" + original.maximum_pages + " granted max=" + copied.maximum_pages);
+  return { module: original.module, ...copied };
+}
 function start({
   fn,
   arg,
   vmlinux,
   memory,
+  shm,
   user: initial_user_context,
   user_copy_status,
   fork
@@ -2473,22 +2518,15 @@ function start({
   if (user_copy_status) {
     assert(user_context);
     try {
-      const source = memory_bytes(user_context.memory, 0);
-      if (!source) throw new RangeError("invalid source memory");
-      const copied = allocate_shared_memory(
-        source.byteLength / 65536,
-        user_context.maximum_pages
-      );
-      const destination = memory_bytes(copied.memory, 0, source.byteLength);
-      if (!destination) throw new RangeError("invalid destination memory");
-      destination.set(source);
-      console.debug("[user-memory] " + (self.name || "?") + " fork copy pages=" + source.byteLength / 65536 + " parent max=" + user_context.maximum_pages + " granted max=" + copied.maximum_pages);
-      user_context = { module: user_context.module, ...copied };
+      const original = user_context;
+      user_context = copy_user_context(original);
       Atomics.store(user_copy_status, 0, 1);
+      drop_memory(original);
     } catch {
       Atomics.store(user_copy_status, 0, -12);
     }
     Atomics.notify(user_copy_status, 0);
+    release_unused_memories();
     if (Atomics.load(user_copy_status, 0) < 0) {
       postMessage({ type: "worker_exit" });
       platform.quit();
@@ -2499,6 +2537,7 @@ function start({
   let force_child_copy = false;
   const user = user_imports({
     kernel_memory: memory,
+    shm,
     get_kernel_instance: () => instance,
     parent_user: user_context,
     fork_rewind: fork ?? null,
@@ -2537,6 +2576,7 @@ function start({
           arg: arg2,
           vmlinux,
           memory,
+          shm,
           user: user2,
           user_copy_status: user_copy_status2,
           fork: pending_child_fork
