@@ -2767,7 +2767,12 @@
       // emulator.fs9p.read_dir() / read_file() — no relay or websocat
       // needed. The viewer overlay button uses this directly.
       // Skipped in legacy mode so device topology matches v1 snapshots.
-      ...(LEGACY_BOOT ? {} : { filesystem: {} }),
+      // linux3.iso (kernel 3.18) predates virtio 1.0 and ignores v86's modern
+      // device, so /mnt stayed empty (#22). It gets the legacy one, a
+      // LinuxOnTab patch in libv86.js. Other images must keep the modern
+      // device: its PCI identity is saved inside their snapshots. (linux.iso
+      // has no 9p support at all.)
+      ...(LEGACY_BOOT ? {} : { filesystem: { virtio_legacy: /^linux3\.iso$/i.test(iso) } }),
     };
     // Network is always enabled (no checkbox). Route emulated NIC through
     // the Fly.io WISP relay so `apk add`, wget, etc. work.
