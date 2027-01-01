@@ -127,7 +127,29 @@ After a regular clone, run `git lfs pull` to fetch them.
 
 ## License
 
-Components carry their upstream licenses:
+Copyright (c) 2026 kilian-ai and LinuxOnTab contributors.
+
+LinuxOnTab's own code is **GPL-2.0-or-later** ([`LICENSE`](LICENSE)) unless
+listed below or a file says otherwise. That covers the guest tools, the build
+scripts and the backend services.
+
+The page code is **MIT** ([`LICENSE-MIT`](LICENSE-MIT)), so it can be embedded
+anywhere: `index.html`, `pip-shell.html`, `2.0/`, `changelog/`, `viewer/`,
+`shell/index.html` and `local/dev-sync/`.
+
+This section describes the `main` branch. The WebAssembly kernel version of
+LinuxOnTab is developed on
+[`feature/linux-kernel-integration`](https://github.com/kilian-ai/linuxontab/tree/feature/linux-kernel-integration#license),
+whose README lists the licenses and exceptions that apply there.
+
+New contributions: see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+These licenses do not cover Spiel (`packages/spiel-*`), a separate project; no
+license is granted for it here.
+
+Third-party software keeps its own license, including the ported software and
+prebuilt binaries in `packages/`. Patches to other projects are under the
+license of the project they patch. Third-party components include:
 - v86 (BSD 2-Clause) — copy.sh
 - xterm.js (MIT) — Microsoft / xterm contributors
 - Alpine Linux ISOs — Alpine Linux project
