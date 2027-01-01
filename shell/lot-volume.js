@@ -31,7 +31,7 @@
   }
   async function create(name) {
     if (!good(name)) throw new Error('bad volume name: ' + name); const d = await db(), t = await template(), tx = d.transaction(['meta', 'chunks'], 'readwrite'), meta = tx.objectStore('meta');
-    const have = await req(meta.get(name)); if (have) return have;
+    const have = await req(meta.get(name)); if (have && have.incoming) throw new Error('the copy of the volume ' + name + ' from the cloud is not finished; get it again on the Volumes page'); if (have) return have;
     const m = { name, size: t.size, chunk: CHUNK, created: Date.now() }; meta.put(m, name); for (const [i, b] of t.chunks) tx.objectStore('chunks').put(b, [name, i]); await ended(tx);
     try { navigator.storage.persist && navigator.storage.persist(); } catch (_) {} return m;
   }
@@ -79,6 +79,22 @@
       async acquire(w = 5000) { if (!closed) return; release = await lock(name, w); m = await create(name); closed = false; },
     };
   }
+  // The disk of a volume that no container has, in big blocks: for copying it elsewhere (lot-cloud.js).
+  // While `incoming` is set the disk is part old, part new, and open() refuses it; copying again finishes it.
+  async function exclusive(name, big, fn) {
+    if (!good(name)) throw new Error('bad volume name: ' + name); const release = await lock(name, 5000), per = big / CHUNK;
+    try {
+      const d = await db(), meta = async (f) => { const tx = d.transaction('meta', 'readwrite'), s = tx.objectStore('meta'), m = await req(s.get(name)); if (f) { const n = f(m); s.put(n, name); await ended(tx); return n; } return m; };
+      return await fn({
+        meta: () => meta(), set: (o) => meta((m) => ({ ...m, ...o })),
+        make: (size) => meta((m) => m || { name, size, chunk: CHUNK, created: Date.now() }),
+        async blocks() { const keys = await req(d.transaction('chunks').objectStore('chunks').getAllKeys(range(name))); return [...new Set(keys.map((k) => Math.floor(k[1] / per)))]; },
+        async read(b) { const s = d.transaction('chunks').objectStore('chunks'), q = range(name, b * per, b * per + per - 1), [keys, vals] = await Promise.all([req(s.getAllKeys(q)), req(s.getAll(q))]), out = new Uint8Array(big); keys.forEach((k, i) => out.set(vals[i], (k[1] - b * per) * CHUNK)); return out; },
+        // data null: the block is empty
+        async write(list) { const tx = d.transaction('chunks', 'readwrite'), s = tx.objectStore('chunks'); for (const [b, data] of list) for (let k = 0; k < per; k++) { const c = data && data.slice(k * CHUNK, (k + 1) * CHUNK); if (!c || zero(c)) s.delete([name, b * per + k]); else s.put(c, [name, b * per + k]); } await ended(tx); },
+      });
+    } finally { release(); }
+  }
   async function list() {
     const d = await db(), s = d.transaction(['meta', 'chunks']), all = await req(s.objectStore('meta').getAll()), held = new Set((await navigator.locks.query()).held.map((l) => l.name));
     return Promise.all(all.map(async (m) => ({ ...m, used: (await req(d.transaction('chunks').objectStore('chunks').count(range(m.name)))) * CHUNK, busy: held.has('lot-volume:' + m.name) })));
@@ -86,5 +102,5 @@
   async function remove(name) {
     const release = await lock(name, 300); try { const tx = (await db()).transaction(['meta', 'chunks'], 'readwrite'); tx.objectStore('meta').delete(name); tx.objectStore('chunks').delete(range(name)); await ended(tx); } finally { release(); }
   }
-  globalThis.LotVolume = { open, create, list, remove, good };
+  globalThis.LotVolume = { open, create, list, remove, good, exclusive };
 })();

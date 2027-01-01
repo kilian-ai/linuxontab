@@ -106,6 +106,14 @@ Settings go through `localStorage`, not the address, because they may hold passw
 - Chromium also gives one page about 4 GB for arrays. Containers therefore keep only the written parts of their system disk (`SparseBytes`),
   read images piece by piece from Cache Storage (`blobDisk`), and unpack them into a Blob. Six containers (WordPress, MariaDB, Postgres,
   nginx, Python, Ubuntu) take about 0.7 GB; before that, the fourth or fifth failed with "Array buffer allocation failed".
-- No zstd layers, no private images, no ARM images, no GPU or privileged access, about 2 GiB of memory per program.
+- No zstd layers, private images only from Docker Hub with your own account, no ARM images, no GPU or privileged access, about 2 GiB of memory per program.
 - Programs that need more than SSE3 stop with an illegal instruction.
-- Docker Hub allows 100 anonymous image lookups an hour per address; through the relay that may be shared with other users.
+- Docker Hub allows 100 anonymous downloads an hour per address, shared by everyone on the relay; see below for how that is avoided.
+
+## Memory on iPhones
+
+Safari counts a wasm memory's whole initial size and has room for only ~15 memories with a 4 GiB maximum per page, so nginx's entrypoint got "can't fork: Out of memory". Fix (runtime + kx86): kx86 exports `__lot_small_start` (starts at 18 MB, not 128) and `lot_fork_map` (fork copies only used arena pages); iOS: maximum 512 MiB, C programs start at 16 MiB, shared memory 128 MiB; other WebKit: 1 GiB maximum. Peak 1918 -> ~1330 MB, settled 1028 -> ~680 MB (nginx:alpine, simulator; the simulator does NOT enforce a phone's limit). The old "fork after memory.grow corrupts mallocng" no longer reproduces (grow-and-fork test, mallocng + dlmalloc). On Darwin even READING untouched memory makes it count. Measure with `footprint -p <simulator WebContent pid>`.
+
+## Docker Hub's limit
+
+Images from Docker Hub are looked up there and downloaded from Google's mirror, which does not use up Docker Hub's limit for our shared address: see `tools/registry-test.mjs`.

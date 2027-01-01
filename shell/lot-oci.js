@@ -12,7 +12,14 @@
 // CORS): wasm.html passes one that runs TLS in the page over the relay, tests
 // pass one built on fetch. http(url, { headers, onData }) resolves to
 // { status, headers: Headers, body: Uint8Array } after following no
-// redirects; with onData a 200 or 206 body is streamed there instead.
+// redirects; with onData a 200 or 206 body is streamed there instead. `method`
+// may be HEAD.
+//
+// Docker Hub counts downloads per network address, and everyone here shares the
+// relay's. Asking it which version a tag is (HEAD) is not counted, so that is
+// all it is asked: the image itself comes from Google's public mirror, by
+// checksum, and from Docker Hub only if the mirror does not have it. With
+// `auth` { user, token } Docker Hub is used alone, on that person's account.
 //
 // Every blob is checked against its sha256 before it is used.
 (function () {
@@ -57,7 +64,10 @@
     if (got !== digest) throw new Error(what + ' does not match its checksum');
   }
 
-  function client(http, r) {
+  const MIRROR = 'https://mirror.gcr.io/v2/';
+  const basic = (a) => 'Basic ' + btoa(String.fromCharCode(...enc.encode(a.user + ':' + a.token)));
+
+  function client(http, r, auth) {
     let token = '';
     async function login(challenge) {
       const m = /^Bearer\s+(.*)$/i.exec(challenge || '');
@@ -68,26 +78,29 @@
       const u = new URL(p.realm);
       if (p.service) u.searchParams.set('service', p.service);
       u.searchParams.set('scope', p.scope || 'repository:' + r.repo + ':pull');
-      const t = await http(u.href, { headers: {} });
+      // The person's own token is for Docker Hub's sign-in address and nothing else.
+      const mine = auth && r.host === 'docker.io' && u.host === 'auth.docker.io';
+      const t = await http(u.href, { headers: mine ? { Authorization: basic(auth) } : {} });
+      if (mine && t.status === 401) throw new Error('Docker Hub did not accept the sign-in; check the user name and access token');
       if (t.status !== 200) throw new Error(r.name + ': not found, or private (sign-in HTTP ' + t.status + ')');
       const j = JSON.parse(dec.decode(t.body));
       token = j.token || j.access_token || '';
     }
     // One GET with token handling and redirects. The token goes to the
     // registry only, never to the storage host it redirects to.
-    async function get(url, headers, onData) {
+    async function get(url, headers, onData, method) {
       const origin = new URL(r.api).origin;
       for (let hop = 0, logins = 0; hop < 8; hop++) {
         const h = { ...headers };
         if (token && new URL(url).origin === origin) h.Authorization = 'Bearer ' + token;
-        const a = await http(url, { headers: h, onData });
+        const a = await http(url, { headers: h, onData, ...(method ? { method } : {}) });
         if (a.status === 401 && !logins++ && new URL(url).origin === origin) { await login(a.headers.get('www-authenticate')); continue; }
         if (a.status >= 300 && a.status < 400 && a.headers.get('location')) {
           url = new URL(a.headers.get('location'), url).href;
           if (!url.startsWith('https://')) throw new Error(r.host + ' redirected to an unencrypted address');
           continue;
         }
-        if (a.status === 429) throw new Error(r.host + ' says too many downloads from this address; try again later');
+        if (a.status === 429) throw Object.assign(new Error(r.host === 'docker.io' && !auth ? 'Docker Hub allows no more downloads from our shared address right now; sign in to Docker Hub with your own account, or try again in an hour' : r.host + ' says too many downloads; try again later'), { busy: true });
         if (a.status === 401 || a.status === 403 || a.status === 404) throw new Error(r.name + ': not found, or private (HTTP ' + a.status + ')');
         if (a.status !== 200 && a.status !== 206) throw new Error(r.host + ' answered HTTP ' + a.status);
         return a;
@@ -98,18 +111,28 @@
   }
 
   async function manifest(c, r) {
-    const ask = async (what) => {
-      const a = await c.get(r.api + '/manifests/' + what, { Accept: ACCEPT });
+    const ask = async (what, from = r.api) => {
+      const a = await c.get(from + '/manifests/' + what, { Accept: ACCEPT });
       const digest = 'sha256:' + hex(await crypto.subtle.digest('SHA-256', a.body));
       if (what.startsWith('sha256:') && what !== digest) throw new Error('image description does not match its checksum');
       return { digest, json: JSON.parse(dec.decode(a.body)) };
     };
-    let m = await ask(r.digest || r.tag);
+    // From the mirror if it has exactly this; r.from is then where the layers come from too.
+    const fetchIt = async (digest) => {
+      if (r.mirror) try { const x = await ask(digest, r.mirror); r.from = r.mirror; return x; } catch (_) { r.from = ''; }
+      return ask(digest);
+    };
+    let want = r.digest, m;
+    if (!want && r.mirror) {
+      try { want = (await c.get(r.api + '/manifests/' + r.tag, { Accept: ACCEPT }, undefined, 'HEAD')).headers.get('docker-content-digest') || ''; }
+      catch (e) { if (!e.busy) throw e; m = await ask(r.tag, r.mirror).catch(() => { throw e; }); r.from = r.mirror; }
+    }
+    if (!m) m = await (/^sha256:[a-f0-9]{64}$/.test(want) ? fetchIt(want) : ask(r.tag));
     if (Array.isArray(m.json.manifests)) {
       const fit = m.json.manifests.filter((x) => x.platform && x.platform.os === 'linux' && x.platform.architecture === 'amd64');
       const pick = fit.find((x) => !x.platform.variant || x.platform.variant === 'v1') || fit[0];
       if (!pick) throw new Error(r.name + ' has no linux/amd64 version');
-      m = await ask(pick.digest);
+      m = await fetchIt(pick.digest);
     }
     if (!Array.isArray(m.json.layers) || !m.json.config) throw new Error(r.name + ': unsupported image format');
     return m;
@@ -119,10 +142,10 @@
   // Falls back to a plain GET when the storage ignores ranges.
   const PART = 4 << 20, LANES = 6;
   async function blob(c, r, d, size, onBytes) {
-    const url = r.api + '/blobs/' + d, out = new Uint8Array(size);
+    const out = new Uint8Array(size);
     const fetchPart = async (from, to, tries = 4) => {
       for (let t = 1; ; t++) {
-        let at = from;
+        let at = from; const url = (t <= 2 && r.from || r.api) + '/blobs/' + d;     // the mirror may have let go of a layer
         try {
           const a = await c.get(url, from === 0 && to === size ? {} : { Range: 'bytes=' + from + '-' + (to - 1) }, (b, status) => {
             if (status === 200 && from > 0) throw Object.assign(new Error('ranges ignored'), { whole: true });
@@ -323,17 +346,16 @@
   }
 
   // ── Pull ──────────────────────────────────────────────────────────────────
-  async function resolve(ref, { http }) {
-    const r = parseRef(ref), c = client(http, r), m = await manifest(c, r);
+  async function resolve(ref, { http, auth = null }) {
+    const r = parseRef(ref), c = client(http, r, auth); if (r.host === 'docker.io' && !auth) r.mirror = MIRROR + r.repo;
+    const m = await manifest(c, r);
     return { r, c, m };
   }
   async function pull(ref, { http, progress = () => {}, resolved }) {
     const { r, c, m } = resolved || await resolve(ref, { http });
     const layers = m.json.layers, total = layers.reduce((a, l) => a + l.size, 0);
     for (const l of layers) if (/foreign|nondistributable/.test(l.mediaType || '')) throw new Error(r.name + ' has layers that only its vendor distributes');
-    const cf = await c.get(r.api + '/blobs/' + m.json.config.digest, {});
-    await check(cf.body, m.json.config.digest, 'the image configuration');
-    const conf = JSON.parse(dec.decode(cf.body));
+    const conf = JSON.parse(dec.decode(await blob(c, r, m.json.config.digest, m.json.config.size, () => {})));
     let got = 0; const root = newDir();
     progress({ phase: 'download', done: 0, total });
     for (const [i, l] of layers.entries()) {

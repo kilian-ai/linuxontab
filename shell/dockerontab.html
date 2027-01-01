@@ -37,7 +37,7 @@
   .link:hover { color:var(--acc); }
   .dim { color:var(--dim); } .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:8px; background:#56616e; }
-  .dot.running { background:var(--acc); } .dot.downloading, .dot.starting, .dot.waiting, .dot.stopping { background:var(--warn); } .dot.failed, .dot.blocked { background:var(--err); }
+  .dot.running { background:var(--acc); } .dot.downloading, .dot.starting, .dot.waiting, .dot.stopping, .dot.moving { background:var(--warn); } .dot.failed, .dot.blocked { background:var(--err); }
   .empty { border:1px dashed var(--line); border-radius:8px; padding:34px; text-align:center; color:var(--dim); }
   .empty button { margin:12px 4px 0; }
   #detail { padding:16px 26px 10px; flex:none; overflow:visible; }
@@ -74,6 +74,11 @@
   .edit input:not([type=file]), .edit textarea { width:100%; margin-top:4px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:13px/1.5 ui-monospace, Menlo, monospace; }
   #p-plan ul { margin:10px 0 0; padding-left:18px; } #p-plan li { margin:4px 0; } .warn { color:var(--warn); } .group td { color:var(--dim); background:#12181f; padding:6px 10px; font-size:12.5px; }
   @media (max-width:900px) { .edit { grid-template-columns:1fr; } }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; } .seg button { border:0; border-radius:0; background:none; color:var(--dim); padding:4px 10px; white-space:nowrap; } .seg button.on { background:#26313d; color:var(--fg); } .seg button[disabled] { opacity:1; } .seg button[disabled]:not(.on) { opacity:.45; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:14px; margin-bottom:26px; } .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; } .card.on { border-color:var(--acc); } .card h3 { font-size:16px; } .card .price { font-size:22px; font-weight:600; margin:4px 0 8px; } .card ul { padding-left:17px; margin:0 0 14px; color:var(--dim); font-size:13px; }
+  .use { display:grid; grid-template-columns:170px minmax(80px, 1fr) 190px; gap:10px 16px; align-items:center; max-width:720px; margin-bottom:26px; } .use progress { width:100%; height:8px; accent-color:var(--acc); } .note { border:1px solid #57481f; background:#221d10; color:var(--warn); border-radius:8px; padding:9px 13px; margin-bottom:18px; font-size:13px; }
+  h3.sub { font-size:15px; margin-bottom:10px; } .money { width:90px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; } dialog select { width:100%; margin-top:4px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:inherit; } #m-text li { margin:5px 0; } #m-text { padding-left:18px; margin-top:12px; font-size:13.5px; } #info pre { margin-top:18px; padding:12px; background:#0b0d10; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; font:12.5px/1.5 ui-monospace, Menlo, monospace; }
+  @media (max-width:700px) { .use { grid-template-columns:1fr; gap:3px; } .use progress { margin-bottom:10px; } }
   .error { color:var(--err); font-size:13px; margin-top:10px; min-height:1.2em; }
   @media (max-width:700px) { body { grid-template-columns:1fr; grid-template-rows:auto 1fr; } nav { flex-direction:row; align-items:center; padding:8px; } nav h1 { padding:0 8px; } nav .foot { display:none; } .wide { display:none; } }
 </style>
@@ -85,6 +90,7 @@
   <button id="n-compose">Compose</button>
   <button id="n-images">Images</button>
   <button id="n-volumes">Volumes</button>
+  <button id="n-account" hidden>Plan and usage</button>
   <div class="foot">Every container is a Linux in this tab. Closing the tab stops them all.<br><a href="./console.html">LinuxOnTab console</a></div>
 </nav>
 <main>
@@ -114,11 +120,16 @@
   <section id="images" hidden>
     <div class="head"><h2>Images</h2><span class="dim" id="i-size"></span><button class="go push" data-run>Run an image</button></div>
     <div id="i-list"></div>
+    <details id="hub" style="margin-top:26px;max-width:640px"><summary>Docker Hub account <span class="dim" id="hub-who"></span></summary>
+      <p class="dim" style="margin:10px 0">Only needed for your private images, or if Docker Hub says there were too many downloads. Make an access token in your Docker Hub settings; reading is enough. It stays in this tab until you close it, and we send it to Docker Hub only. Web pages of containers you open here could read it, so make it read-only.</p>
+      <form class="head" id="hub-form" autocomplete="off"><input class="money" style="width:170px" id="hub-user" placeholder="User name" aria-label="Docker Hub user name" required><input class="money" style="width:230px" id="hub-token" type="password" placeholder="Access token" aria-label="Docker Hub access token" autocomplete="off" required><button>Use it</button></form>
+      <button id="hub-out" hidden>Forget it</button></details>
   </section>
   <section id="volumes" hidden>
     <div class="head"><h2>Volumes</h2><span class="dim" id="v-size"></span></div>
     <div id="v-list"></div>
   </section>
+  <section id="account" hidden></section>
   <section id="detail" hidden>
     <div class="head" style="margin-bottom:10px"><button id="back">← Containers</button><h2 id="d-name"></h2><span id="d-state" class="dim"></span><span class="push" id="d-acts"></span></div>
     <div class="tabs"><button data-tab="term">Terminal</button><button data-tab="shell">Shell</button><button data-tab="files">Files</button><button data-tab="web">Web page</button><button data-tab="info">Details</button><span class="push" id="d-web" hidden><select id="d-port" aria-label="Port"></select> <button id="d-reload">Reload page</button></span></div>
@@ -141,9 +152,19 @@
   </form>
 </dialog>
 
+<dialog id="move">
+  <form method="dialog">
+    <h2 id="m-title"></h2>
+    <ul id="m-text"></ul>
+    <label id="m-pick">Size of each container <select id="m-size"></select></label>
+    <div class="row"><button value="cancel">Cancel</button><button class="go" id="m-go" value="go"></button></div>
+  </form>
+</dialog>
+
 <script src="./lot-oci.js"></script>
 <script src="./lot-compose.js"></script>
 <script src="./lot-volume.js"></script>
+<script>if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) document.write('<script src="./lot-plans.js"><\/script><script src="./lot-cloud.js"><\/script>');        // in development only: not published</script>
 <script src="./xterm.js"></script>
 <script src="./xterm-addon-fit.js"></script>
 <script>
@@ -161,7 +182,9 @@ let list = []; try { list = JSON.parse(localStorage.getItem(KEY)) || []; } catch
 const live = new Map();        // name → { frame, hb, since }
 const save = () => localStorage.setItem(KEY, JSON.stringify(list));
 const find = (name) => list.find((c) => c.name === name);
-const stateOf = (c) => { const l = live.get(c.name); return !l ? waiting.get(c.name) || { state: 'stopped' } : l.stopping ? { ...(l.hb || {}), state: 'stopping' } : l.hb || { state: 'starting' }; };
+const stateOf = (c) => { if (moving.has(c.name)) return { state: 'moving', text: moving.get(c.name) }; if (c.where === 'cloud') return waiting.get(c.name) || remoteState(c); const l = live.get(c.name); return !l ? waiting.get(c.name) || { state: 'stopped' } : l.stopping ? { ...(l.hb || {}), state: 'stopping' } : l.hb || { state: 'starting' }; };
+const moving = new Map();      // name → what is being done to take it to the cloud or back
+const isOn = (c) => (c.where === 'cloud' ? ['starting', 'running', 'stopping'].includes(remoteState(c).state) : live.has(c.name));
 const waiting = new Map();     // name → what a Compose service waits for before it starts
 
 new BroadcastChannel('lot-mgmt').onmessage = ({ data: m }) => {
@@ -186,7 +209,9 @@ async function freeVolumes(c) {
 const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGTERM: 15, SIGWINCH: 28 };
 const endProgram = (l, secs) => { const s = String(l.frame.contentWindow.__lotVolumes.stopSignal || ''); return fetchAll(l, 'stop ' + (SIGNALS[s.startsWith('SIG') ? s : 'SIG' + s] || +s || 15) + ' ' + secs, undefined, (secs + 15) * 1000); };
 async function start(c, { update } = {}) {
-  if (live.has(c.name)) return;
+  if (c.where === 'cloud') return startCloud(c); if (live.has(c.name)) return;
+  const away = list.find((o) => o !== c && o.where === 'cloud' && volumesOf(o).some((v) => volumesOf(c).includes(v)));
+  if (away) { waiting.set(c.name, { state: 'failed', error: 'its volume belongs to ' + away.name + ', which runs in the cloud' }); render(); return; }
   if (volumesOf(c).length) { try { await freeVolumes(c); } catch (e) { waiting.set(c.name, { state: 'failed', error: e.message }); render(); return; } if (live.has(c.name) || !list.includes(c)) return; }
   waiting.delete(c.name);
   // Names of the others: everyone by container name, services of the same project also by service name.
@@ -196,13 +221,14 @@ async function start(c, { update } = {}) {
   localStorage.setItem('lot.run.' + c.rc, JSON.stringify({ at: Date.now(), cmd: c.cmd, env: c.env, ...(c.opts || {}), hosts: hosts.join('\n') + '\n' }));
   const q = new URLSearchParams({ autoboot: '', kiosk: '', noweb: '', docker: c.image, name: c.name, ip: c.ip, rc: c.rc });
   if (update) q.set('pull', '');
+  try { const t = JSON.parse(sessionStorage.getItem('lot.relay')); if (cloud && t && t.url) q.set('wisp', t.url); } catch (_) {}        // the relay that the ticket is for
   const frame = el('iframe', { src: 'wasm.html?' + q, title: 'container ' + c.name });
   $('stage').append(frame);
   live.set(c.name, { frame, hb: null, since: Date.now(), panes: {} });
   render();
 }
 function stop(c) {
-  const l = live.get(c.name); if (waiting.delete(c.name)) render(); if (!l) return Promise.resolve(); clearTimeout(l.timer); l.timer = 1; if (l.stopping) return l.stopping;
+  if (c.where === 'cloud') return stopCloud(c); const l = live.get(c.name); if (waiting.delete(c.name)) render(); if (!l) return Promise.resolve(); clearTimeout(l.timer); l.timer = 1; if (l.stopping) return l.stopping;
   const w = l.frame.contentWindow, mine = w && w.__lotVolumes;
   if (!volumesOf(c).length || !mine || l.released || !l.hb || !['running', 'exited'].includes(l.hb.state)) { end(c, l); return Promise.resolve(); }
   l.stopping = endProgram(l, 10).catch((e) => console.warn('stop ' + c.name + ': ' + e.message)).then(() => Promise.race([mine.release(), new Promise((r) => setTimeout(r, 15000))])).catch(() => {}).then(() => end(c, l)); render(); return l.stopping;
@@ -220,11 +246,11 @@ function again(l, c) {
   l.tries = (l.tries || 0) + 1; l.timer = setTimeout(() => { l.timer = 0; if (live.get(c.name) === l && l.hb.state === 'exited') { l.restarts = (l.restarts || 0) + 1; rerun(c); } }, Math.min(60000, 1000 * 2 ** (l.tries - 1)));
 }
 function askStop(c, what) {
-  return !live.has(c.name) || confirm(what + ' ' + c.name + '? ' + (volumesOf(c).length ? 'Files it wrote outside its volumes will be lost.' : 'Files it wrote will be lost.'));
+  return !isOn(c) || confirm(what + ' ' + c.name + '? ' + (volumesOf(c).length ? 'Files it wrote outside its volumes will be lost.' : 'Files it wrote will be lost.'));
 }
 async function remove(c) {
   if (!askStop(c, 'Delete')) return;
-  await stop(c); list = list.filter((x) => x !== c); localStorage.removeItem('lot.run.' + c.rc); save();
+  try { await stop(c); } catch (e) { alert(e.message); return; } list = list.filter((x) => x !== c); localStorage.removeItem('lot.run.' + c.rc); save();
   if (view.name === c.name) go('containers'); else render();
 }
 function freeIp() {
@@ -257,17 +283,17 @@ const planOf = (p) => LotCompose.load(p.yaml, { name: p.name, env: LotCompose.pa
 async function dropContainers(p) { await Promise.all(members(p).map(stop)); for (const c of members(p)) { localStorage.removeItem('lot.run.' + c.rc); } list = list.filter((c) => c.project !== p.name); save(); }
 // Those that depend on others stop first.
 async function stopProject(p) {
-  p.run = 0; const all = members(p); for (const c of all) waiting.delete(c.name); const left = new Set(all.filter((c) => live.has(c.name)));
+  p.run = 0; const all = members(p); for (const c of all) waiting.delete(c.name); const left = new Set(all.filter(isOn));
   while (left.size) { const now = [...left].filter((c) => ![...left].some((x) => x !== c && (x.deps || []).some((d) => d.service === c.service))); await Promise.all((now.length ? now : [...left]).map((c) => { left.delete(c); return stop(c); })); }
   render();
 }
 async function startProject(p) {
-  const plan = planOf(p); if (members(p).some((c) => live.has(c.name)) && !confirm('Start ' + p.name + ' again? Its containers are made new; files they wrote outside volumes will be lost.')) return false; await stopProject(p);
+  const plan = planOf(p); if (members(p).some(isOn) && !confirm('Start ' + p.name + ' again? Its containers are made new; files they wrote outside volumes will be lost.')) return false; await stopProject(p);
   const old = new Map(members(p).map((c) => [c.service, c.ip])); await dropContainers(p);
   for (const s of plan.services) {
     const name = (p.name + '-' + s.service.replace(/[^A-Za-z0-9_-]/g, '-')).slice(0, 62); if (find(name)) throw new Error('There is already a container called ' + name + '.');
     const ip = old.get(s.service); LotOci.parseRef(s.image);
-    list.push({ name, project: p.name, service: s.service, image: LotOci.parseRef(s.image).name, cmd: s.cmd, env: s.env, ip: ip && !list.some((c) => c.ip === ip) ? ip : freeIp(), rc: Math.random().toString(36).slice(2, 12), created: Date.now(), names: s.names, links: s.links, extra: s.extra, restart: s.restart, deps: s.deps,
+    list.push({ name, project: p.name, service: s.service, image: LotOci.parseRef(s.image).name, cmd: s.cmd, env: s.env, ip: ip && !list.some((c) => c.ip === ip) ? ip : freeIp(), rc: Math.random().toString(36).slice(2, 12), created: Date.now(), names: s.names, links: s.links, extra: s.extra, restart: s.restart, deps: s.deps, ...(p.where === 'cloud' ? { where: 'cloud', size: p.size } : {}),
       opts: { ...(s.entrypoint ? { entrypoint: s.entrypoint } : {}), user: s.user, workdir: s.workdir, interactive: s.interactive, volumes: s.volumes, ports: s.ports, hostname: s.hostname, files: s.files.map((f) => (f.file ? { to: f.to, mode: f.mode, url: fileUrl(p, f.file) } : f)) } });
   }
   save(); const run = (p.run = Date.now()), all = members(p); for (const c of all) waiting.set(c.name, { state: 'waiting', on: '' }); go('containers');
@@ -467,18 +493,121 @@ async function dropVolume(v, by) {
   try { await LotVolume.remove(v.name); } catch (e) { alert(e.message); } loadVolumes();
 }
 
+// ── Cloud ───────────────────────────────────────────────────────────────────
+// A container, or a whole Compose project, runs in one place: here or in the cloud. Changing the place
+// stops it, copies its volumes and starts the same image there. Off unless the page is given a cloud, and for
+// now that must be the mock on this computer: a link must not be able to send anyone's variables elsewhere.
+const CLOUD = globalThis.LotCloud && globalThis.LotPlans && (() => { const q = new URLSearchParams(location.search); if (q.has('cloud')) localStorage.setItem('lot.cloud', q.get('cloud')); const u = (localStorage.getItem('lot.cloud') || '').replace(/\/$/, ''); return u && LotCloud.isLocal(u) && LotCloud.isLocal(location.origin) ? u : LotCloud.HOME; })();
+const cloud = CLOUD && LotCloud.client(CLOUD, localStorage.getItem('lot.cloud.token') || '');
+let offers = null, account = null, runs = new Map(), copies = [], cloudError = '', logText = '';
+const dollars = (x) => '$' + (x && x < 0.01 ? x.toFixed(4) : x.toFixed(2)), gig = (b) => (b / 2 ** 30 >= 1 || !b ? +(b / 2 ** 30).toFixed(1) + ' GB' : sizeText(b));
+function remoteState(c) { const r = runs.get(c.run); if (!c.run) return { state: 'stopped' }; if (!r) return { state: cloudError ? 'unknown' : 'starting' }; return r.state === 'exited' && (r.why || r.code) ? { state: 'failed', error: r.why || 'code ' + r.code } : r.state === 'exited' ? { state: 'stopped' } : { state: r.state }; }
+async function refreshCloud() {
+  if (!cloud) return; if (!offers) { try { offers = await cloud.offers(); cloudError = ''; } catch (e) { cloudError = e.message; } } if (!cloud.token) { render(); return; }
+  // The relay's ticket lasts an hour; containers that open their connection read it from here.
+  try { const t = JSON.parse(sessionStorage.getItem('lot.relay') || '{}'); if (!(t.expires > Date.now() + 1800e3)) { const n = await cloud.relay(); if (n.ticket) sessionStorage.setItem('lot.relay', JSON.stringify(n)); } } catch (_) {}
+  try { const [a, r, v] = await Promise.all([cloud.account(), cloud.runs(), cloud.volumes()]); account = a; runs = new Map(r.map((x) => [x.id, x])); copies = v; cloudError = ''; const c = view.page === 'detail' && find(view.name); if (c && c.where === 'cloud' && c.run && runs.has(c.run)) logText = await cloud.logs(c.run); }
+  catch (e) { cloudError = e.message; if (e.code === 'sign-in') { signedOut(); } } render();
+}
+if (cloud) { $('n-account').hidden = false; setTimeout(refreshCloud); setInterval(() => { if (!document.hidden || list.some((c) => c.where === 'cloud' && ['starting', 'waiting', 'stopping'].includes(stateOf(c).state))) refreshCloud(); }, 3000); }
+function signedOut() { cloud.token = ''; localStorage.removeItem('lot.cloud.token'); sessionStorage.removeItem('lot.relay'); account = null; runs = new Map(); copies = []; }
+const base64 = (b) => { let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
+async function cloudFiles(c) {
+  const out = []; let n = 0;
+  for (const f of (c.opts || {}).files || []) { let d; if (f.text === undefined) { const r = await (await caches.open(FILES)).match(f.url); if (!r) throw new Error('a project file is gone: ' + f.to); d = new Uint8Array(await r.arrayBuffer()); } else d = bytes(f.text); n += d.length; if (n > 8 << 20) throw new Error('its project files are larger than 8 MB, which is too much for the cloud'); out.push({ to: f.to, mode: f.mode || (d[0] === 35 && d[1] === 33 ? 0o755 : 0o644), data: base64(d) }); }
+  return out;
+}
+async function startCloud(c) {
+  waiting.delete(c.name); if (!cloud || !cloud.token) { waiting.set(c.name, { state: 'failed', error: 'sign in to the cloud first' }); render(); return; }
+  // The key is saved before asking, so that asking again after a lost answer finds the same container.
+  if (!c.key) { c.key = 'k' + crypto.randomUUID(); save(); } const o = c.opts || {}; waiting.set(c.name, { state: 'starting' }); render();
+  try { const files = await cloudFiles(c), r = await cloud.run({ files, key: c.key, name: c.name, image: c.image, cmd: c.cmd, env: c.env, size: c.size || 's', volumes: (o.volumes || []).map((v) => ({ name: v.name, to: v.to, nocopy: !!v.nocopy })), entrypoint: o.entrypoint || [], user: String(o.user || ''), workdir: o.workdir || '', group: c.project || '', names: c.names || [] }); c.run = r.id; c.key = ''; save(); runs.set(r.id, r); waiting.delete(c.name); }
+  catch (e) { if (e.code !== 'offline') { c.key = ''; save(); } waiting.set(c.name, { state: 'failed', error: e.message }); } refreshCloud();
+}
+async function stopCloud(c) {
+  waiting.delete(c.name); if (!c.run || (runs.get(c.run) || {}).state === 'exited') { render(); return; }
+  for (let n = 0; ; n++) { const r = await cloud.stop(c.run); runs.set(r.id, r); render(); if (r.state === 'exited') break; if (n > 60) throw new Error(c.name + ' does not stop in the cloud.'); await new Promise((ok) => setTimeout(ok, 1000)); } refreshCloud();
+}
+// Copies one volume; if both copies changed, the user decides.
+async function copyVolume(name, up, onProgress) {
+  const go = (force) => cloud[up ? 'push' : 'pull'](name, { force, onProgress });
+  try { return await go(false); } catch (e) {
+    if (e.code !== 'conflict') throw e;
+    if (!confirm(e.message + (up ? ' Replace the cloud copy with the one in this browser?' : ' Replace the one in this browser with the cloud copy?') + ' The other one is lost.')) throw new Error('Nothing was copied: the two copies of ' + name + ' are different.'); return go(true);
+  }
+}
+async function move(what, to, size) {
+  const p = what.yaml ? what : null, all = p ? members(p) : [what], was = all.some((c) => isOn(c) || waiting.has(c.name)), say = (t) => { for (const c of all) moving.set(c.name, t); render(); };
+  const volumes = [...new Set(all.flatMap(volumesOf))]; say('stopping');
+  try {
+    const other = list.find((c) => !all.includes(c) && isOn(c) && volumesOf(c).some((v) => volumes.includes(v))); if (other) throw new Error('Stop ' + other.name + ' first: it uses the same volume.');
+    if (p) await stopProject(p); else await stop(what);
+    for (const v of volumes) { const f = (x) => say((to === 'cloud' ? 'uploading ' : 'downloading ') + v + ' ' + Math.round(x * 100) + '%'); f(0); if (to === 'cloud') await LotVolume.create(v); if (to === 'cloud' || copies.some((x) => x.name === v)) await copyVolume(v, to === 'cloud', f); }
+    for (const x of p ? [p, ...all] : all) { x.where = to; if (to === 'cloud') x.size = size; else { x.run = ''; x.key = ''; } } save(); saveProjects();
+  } catch (e) { alert('Not moved: ' + e.message); return; } finally { for (const c of all) moving.delete(c.name); render(); refreshCloud(); }
+  if (was) { if (p) await startProject(p); else start(what); }
+}
+function askMove(what, to) {
+  if (!cloud.token || !account) { go('account'); return; } const P = LotPlans, p = what.yaml ? what : null, all = p ? members(p) : [what], volumes = [...new Set(all.flatMap(volumesOf))], many = all.length, pl = P.PLANS[account.plan];
+  if (to === 'cloud') {
+    if (!pl.runs) { alert('Cloud containers need the Plus or Pro plan.'); go('account'); return; } if (many > pl.runs) { alert(what.name + ' has ' + many + ' containers, and your ' + pl.name + ' plan runs ' + pl.runs + ' in the cloud at a time.'); return; }
+  }
+  $('m-title').textContent = to === 'cloud' ? 'Run ' + what.name + ' in the cloud?' : 'Run ' + what.name + ' in this browser?'; $('m-go').textContent = to === 'cloud' ? 'Move to the cloud' : 'Move here'; $('m-pick').hidden = to !== 'cloud';
+  $('m-size').replaceChildren(...Object.entries(P.SIZES).map(([k, z]) => new Option(z.name + ': ' + z.cpu + ' CPU, ' + z.mem + ' GB memory, $' + z.hour + ' an hour', k, false, k === (what.size || 's'))));
+  const text = () => { const z = P.SIZES[$('m-size').value], h = z.hour * many; $('m-text').replaceChildren(...[
+    ...(all.some(isOn) ? ['It is stopped first. Files written outside its volumes are lost.'] : []), volumes.length ? (to === 'cloud' ? 'Its volumes are copied to the cloud: ' : 'Its volumes are copied back here: ') + volumes.join(', ') + '.' : 'It has no volumes, so no files are copied.',
+    ...(to === 'cloud' ? ['Its settings are sent too, including its variables and any passwords in them.' + (all.some((c) => c.opts && c.opts.files && c.opts.files.length) ? ' So are the project files it uses.' : ''), 'It keeps running when this tab is closed.', 'You pay $' + +h.toFixed(3) + ' an hour while it runs' + (many > 1 ? ' (' + many + ' containers)' : '') + ', counted by the second. At your limit of $' + account.limit + ' a month it is stopped.', ...(p ? [] : ['Containers in this browser cannot reach it by name.'])] : ['Running here costs nothing.'])].map((t) => el('li', { textContent: t }))); };
+  $('m-size').onchange = text; text(); $('move').returnValue = ''; $('move').onclose = () => { if ($('move').returnValue === 'go') move(what, to, $('m-size').value); }; $('move').showModal();
+}
+const placeSwitch = (what, all) => { const at = what.where === 'cloud' ? 'cloud' : 'here', busy = all.some((c) => ['moving', 'stopping'].includes(stateOf(c).state)); return el('span', { className: 'seg', role: 'group', ariaLabel: 'Where ' + what.name + ' runs' }, ...[['here', 'This browser'], ['cloud', 'Cloud']].map(([k, t]) => { const b = el('button', { className: k === at ? 'on' : '', textContent: t, disabled: k === at || busy, onclick: () => askMove(what, k) }); b.setAttribute('aria-pressed', String(k === at)); return b; })); };
+let asked = '';                // the address a code was sent to
+const keepToken = () => localStorage.setItem('lot.cloud.token', cloud.token);
+function signInForm(act) {
+  const field = (o) => el('input', { className: 'money', style: 'width:260px', ...o }), test = offers && offers.mock ? [el('p', { className: 'dim', style: 'margin:22px 0 10px', textContent: 'Or without an address, for testing:' }), el('button', { textContent: 'Create a test account', onclick: act(async () => { await cloud.signIn(); keepToken(); }) })] : [];
+  if (!offers || !offers.mail) return test; const mail = field({ type: 'email', id: 'a-mail', required: true, autocomplete: 'email', value: asked }), code = field({ id: 'a-code', inputMode: 'numeric', autocomplete: 'one-time-code', pattern: ' *[0-9]{6} *', required: true });
+  const send = (input, text, f) => { const form = el('form', { className: 'head' }, input, el('button', { className: 'go', textContent: text })); form.onsubmit = (e) => { e.preventDefault(); document.activeElement.blur(); act(f)(); }; return form; };
+  return asked ? [el('p', { style: 'margin-bottom:10px' }, el('label', { htmlFor: 'a-code', textContent: 'We sent a code to ' + asked + '. Enter it here:' })), send(code, 'Sign in', async () => { await cloud.enter(asked, code.value); asked = ''; keepToken(); }), el('button', { textContent: 'Use another address', onclick: () => { asked = ''; drawn = ''; render(); } }), ...test]
+    : [el('p', { style: 'margin-bottom:10px' }, el('label', { htmlFor: 'a-mail', textContent: 'Your email address. We send a code to sign in with; there is no password.' })), send(mail, 'Send code', async () => { await cloud.askCode(mail.value); asked = mail.value.trim(); drawn = ''; }), ...test];
+}
+// Only ever to the payment provider's own pages.
+const toPay = (u) => { const x = new URL(u); if (x.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(x.hostname)) throw new Error('The payment page has an unexpected address.'); location.assign(u); };
+function accountPage() {
+  const P = LotPlans, mock = offers && offers.mock ? el('div', { className: 'note', textContent: 'Test mode: this cloud is on your computer. ' + (offers.pay ? '' : 'Nothing is charged. ') + (offers.runs === 'mock' ? 'Cloud containers do not really run.' : 'Cloud containers run in Docker here.') }) : '', err = el('div', { className: 'error', role: 'alert', textContent: cloudError });
+  const act = (f) => async () => { try { await f(); } catch (e) { alert(e.message); } refreshCloud(); };
+  if (!cloud.token || !account) return [el('div', { className: 'head' }, el('h2', { textContent: 'Plan and usage' })), mock, err, ...signInForm(act)];
+  const a = account, use = (t, x) => [el('span', { textContent: t }), el('progress', { max: 1, value: x.of ? Math.min(1, x.used / x.of) : 0, ariaLabel: t }), el('span', { className: 'dim', textContent: gig(x.used) + ' of ' + gig(x.of) })];
+  const limit = el('input', { className: 'money', type: 'number', min: 0, max: 1000, step: 1, value: a.limit, id: 'a-limit' });
+  return [el('div', { className: 'head' }, el('h2', { textContent: 'Plan and usage' }), el('span', { className: 'dim', textContent: a.email || 'test account' }), el('button', { className: 'push', textContent: 'Sign out', onclick: act(async () => { await cloud.signOut(); signedOut(); }) })), mock, err,
+    el('div', { className: 'cards' }, ...Object.entries(P.PLANS).map(([k, p]) => el('div', { className: 'card' + (k === a.plan ? ' on' : '') }, el('h3', { textContent: p.name }), el('div', { className: 'price', textContent: '$' + p.price }, el('span', { className: 'dim', style: 'font-size:13px;font-weight:400', textContent: p.price ? ' a month' : '' })),
+      el('ul', {}, ...['Unlimited containers in this browser', gig(p.storage) + ' of cloud storage for volumes', gig(p.transfer) + ' of volume downloads a month', gig(p.relay) + ' a month for downloading images and what containers fetch', p.runs ? 'Up to ' + p.runs + ' cloud containers at a time, paid by the second' : 'No cloud containers'].map((t) => el('li', { textContent: t }))),
+      k === a.plan ? el('span', { className: 'dim', textContent: 'Your plan' }) : el('button', { textContent: k === 'free' && offers && offers.pay ? 'End subscription' : 'Switch to ' + p.name, onclick: act(async () => { if (offers && offers.pay) toPay(k === 'free' ? await cloud.portal() : await cloud.checkout(k)); else await cloud.setPlan(k); }) })))),
+    el('h3', { className: 'sub', textContent: 'This month' }), el('div', { className: 'use' }, ...use('Cloud storage', a.storage), ...use('Volume downloads', a.transfer), ...use('Images and internet', a.relay), el('span', { textContent: 'Cloud containers' }), el('progress', { max: 1, value: a.limit ? Math.min(1, a.spent / a.limit) : 0, ariaLabel: 'Cloud containers' }), el('span', { className: 'dim', textContent: dollars(a.spent) + ' of your $' + a.limit + ' limit' })),
+    el('h3', { className: 'sub', textContent: 'Spending limit' }), el('p', { className: 'dim', style: 'margin-bottom:10px;max-width:640px', textContent: 'The most that cloud containers may cost in a month. When it is reached they are stopped, and their volumes are kept.' }),
+    el('div', { className: 'head' }, el('label', { htmlFor: 'a-limit', textContent: '$' }), limit, el('button', { textContent: 'Save', onclick: act(async () => { if (!limit.reportValidity() || limit.value === '') return; await cloud.setLimit(+limit.value); }) })),
+    el('h3', { className: 'sub', textContent: 'Cloud container sizes' }), table([['Size'], ['CPU'], ['Memory'], ['Price an hour']], Object.values(P.SIZES).map((z) => el('tr', {}, el('td', { textContent: z.name }), el('td', { textContent: z.cpu }), el('td', { textContent: z.mem + ' GB' }), el('td', { textContent: '$' + z.hour }))))];
+}
+const busyVolume = new Map();
+async function syncVolume(name, up) {
+  const show = (x) => { busyVolume.set(name, (up ? 'uploading ' : 'downloading ') + Math.round(x * 100) + '%'); render(); };
+  show(0); try { await copyVolume(name, up, show); } catch (e) { alert(e.message); } busyVolume.delete(name); loadVolumes(); refreshCloud();
+}
+function cloudCell(v, c) {       // v: here, c: in the cloud; either may be missing
+  const t = busyVolume.get((v || c).name), text = t || (c && c.run ? 'used by ' + c.run : !c ? 'not copied' : !v ? gig(c.bytes) : v.incoming ? 'copy not finished' : v.sync && v.sync.rev === c.rev ? 'copied ' + new Date(c.at).toLocaleDateString() : 'different'), n = (v || c).name, off = !!t || !!(v && v.busy) || !!(c && c.run);
+  return el('td', {}, el('div', { className: 'dim', textContent: text }), ...(cloud.token ? [v && !v.incoming ? el('button', { textContent: 'Copy to cloud', disabled: off, onclick: () => syncVolume(n, true) }) : '', ' ', c ? el('button', { textContent: 'Get cloud copy', disabled: off, onclick: () => syncVolume(n, false) }) : '', ' ', c ? el('button', { className: 'bad', textContent: 'Delete cloud copy', disabled: off, onclick: async () => { if (!confirm('Delete the cloud copy of ' + n + '? ' + (v ? 'The one in this browser is kept.' : 'There is no copy in this browser, so its files are lost.') + ' This cannot be undone.')) return; try { await cloud.dropVolume(n); } catch (e) { alert(e.message); } refreshCloud(); } }) : ''] : []));
+}
+
 // ── Views ───────────────────────────────────────────────────────────────────
 let view = { page: 'containers' };
 const go = (page, name, tab) => { view = { page, name, tab: tab || 'term' }; drawn = ''; render(); };
 const LABEL = { stopped: 'stopped', downloading: 'downloading', starting: 'starting', stopping: 'stopping', running: 'running', exited: 'exited', failed: 'failed' };
-const describe = (s) => s.trouble && s.state !== 'stopping' ? 'trouble: ' + s.trouble : s.state === 'downloading' && s.total ? 'downloading ' + Math.round(100 * s.done / s.total) + '% of ' + MB(s.total)
+const describe = (s) => s.state === 'moving' ? s.text : s.trouble && s.state !== 'stopping' ? 'trouble: ' + s.trouble : s.state === 'downloading' && s.total ? 'downloading ' + Math.round(100 * s.done / s.total) + '% of ' + MB(s.total)
   : s.state === 'waiting' ? (s.on ? 'waiting for ' + s.on : 'waiting') : s.state === 'blocked' ? 'not started: ' + s.on + ' failed'
   : s.state === 'exited' ? 'exited with code ' + s.code : s.state === 'failed' ? 'failed: ' + s.error : LABEL[s.state] || s.state;
 const WEB = [80, 3000, 5000, 8000, 8080, 8081, 8888, 9000];
 function actions(c) {
-  const on = live.has(c.name) || (waiting.get(c.name) || {}).state === 'waiting', busy = stateOf(c).state === 'stopping';
+  const on = isOn(c) || (waiting.get(c.name) || {}).state === 'waiting', busy = ['stopping', 'moving'].includes(stateOf(c).state);
   if (busy) return [];
-  return [stateOf(c).state === 'exited' ? el('button', { textContent: 'Start', title: 'Run its command again. Its files are kept.', onclick: () => rerun(c) }) : on ? el('button', { textContent: 'Stop', onclick: () => { if (askStop(c, 'Stop')) stop(c); } }) : el('button', { textContent: 'Start', onclick: () => start(c) }),
+  return [stateOf(c).state === 'exited' && c.where !== 'cloud' ? el('button', { textContent: 'Start', title: 'Run its command again. Its files are kept.', onclick: () => rerun(c) }) : on ? el('button', { textContent: 'Stop', onclick: () => { if (askStop(c, 'Stop')) Promise.resolve(stop(c)).catch((e) => alert(e.message)); } }) : el('button', { textContent: 'Start', onclick: () => start(c) }),
           ' ', el('button', { textContent: 'Delete', className: 'bad', onclick: () => remove(c) })];
 }
 const table = (heads, rows) => el('table', {}, el('thead', {}, el('tr', {}, ...heads.map((h) => el('th', { textContent: h[0], className: h[1] || '' })))), el('tbody', {}, ...rows));
@@ -487,10 +616,10 @@ const emptyBox = (text) => el('div', { className: 'empty' }, el('div', { textCon
 let drawn = '';                // rebuild only on change: a rebuild under the pointer loses clicks
 function render() {
   const ims = images();
-  const sig = JSON.stringify([view, view.page === 'volumes' ? vols : 0, projects.map((p) => p.name + p.yaml.length), list.map((c) => [c.name, describe(stateOf(c)), (stateOf(c).ports || []).join()]), ims.map((i) => i.name + i.digest)]);
+  const sig = JSON.stringify([view, cloudError, offers, asked, sessionStorage.getItem('lot.hub') ? 1 : 0, account, view.page === 'volumes' ? [copies, [...busyVolume]] : 0, view.page === 'detail' ? [logText, [...runs.values()].map((x) => x.seconds)] : 0, projects.map((p) => p.where), list.map((c) => c.where + (c.size || '')), view.page === 'volumes' ? vols : 0, projects.map((p) => p.name + p.yaml.length), list.map((c) => [c.name, describe(stateOf(c)), (stateOf(c).ports || []).join()]), ims.map((i) => i.name + i.digest)]);
   if (sig === drawn) return; drawn = sig;
-  for (const p of ['containers', 'compose', 'project', 'images', 'volumes', 'detail']) $(p).hidden = view.page !== p;
-  $('n-containers').className = ['containers', 'detail'].includes(view.page) ? 'on' : ''; $('n-compose').className = ['compose', 'project'].includes(view.page) ? 'on' : ''; $('n-images').className = view.page === 'images' ? 'on' : ''; $('n-volumes').className = view.page === 'volumes' ? 'on' : '';
+  for (const p of ['containers', 'compose', 'project', 'images', 'volumes', 'account', 'detail']) $(p).hidden = view.page !== p;
+  $('n-containers').className = ['containers', 'detail'].includes(view.page) ? 'on' : ''; $('n-compose').className = ['compose', 'project'].includes(view.page) ? 'on' : ''; $('n-images').className = view.page === 'images' ? 'on' : ''; $('n-volumes').className = view.page === 'volumes' ? 'on' : ''; $('n-account').className = view.page === 'account' ? 'on' : '';
   $('r-known').replaceChildren(...ims.map((i) => new Option('', i.name)));
   const c = view.page === 'detail' ? find(view.name) : null;
   $('info').hidden = !(c && view.tab === 'info');
@@ -502,24 +631,27 @@ function render() {
   }
 
   if (view.page === 'containers') {
-    $('count').textContent = list.length ? live.size + ' of ' + list.length + ' started' : '';
+    $('count').textContent = list.length ? list.filter(isOn).length + ' of ' + list.length + ' started' : '';
     $('c-list').replaceChildren(!list.length ? emptyBox('No containers yet. Most public Docker images for linux/amd64 run here.') : table(
-      [['Name'], ['Image'], ['Status'], ['Ports', 'wide'], ['Address', 'wide'], ['']],
-      [...list].sort((a, b) => ((a.project || '') < (b.project || '') ? -1 : (a.project || '') > (b.project || '') ? 1 : 0)).flatMap((c, i, all) => { const s = stateOf(c); return [...(c.project && (!i || all[i - 1].project !== c.project) ? [el('tr', { className: 'group' }, el('td', { colSpan: 6, textContent: 'Compose project ' + c.project }))] : []), el('tr', {},
+      [['Name'], ['Image'], ['Status'], ...(cloud ? [['Runs in']] : []), ['Ports', 'wide'], ['Address', 'wide'], ['']],
+      [...list].sort((a, b) => ((a.project || '') < (b.project || '') ? -1 : (a.project || '') > (b.project || '') ? 1 : 0)).flatMap((c, i, all) => { const s = stateOf(c); return [...(c.project && (!i || all[i - 1].project !== c.project) ? [el('tr', { className: 'group' }, el('td', { colSpan: 7, textContent: 'Compose project ' + c.project }))] : []), el('tr', {},
         el('td', {}, el('span', { className: 'dot ' + s.state }), el('button', { className: 'link', textContent: c.name, onclick: () => go('detail', c.name) })),
         el('td', { className: 'mono', textContent: c.image }), el('td', { className: s.state === 'failed' ? 'error' : 'dim', textContent: describe(s) }),
-        el('td', { className: 'mono wide', textContent: (s.ports || []).join(', ') }), el('td', { className: 'mono dim wide', textContent: c.ip }), el('td', { className: 'acts' }, ...actions(c)))]; })));
+        ...(cloud ? [el('td', {}, c.project ? el('span', { className: 'dim', textContent: c.where === 'cloud' ? 'Cloud' : 'This browser' }) : placeSwitch(c, [c]))] : []),
+        el('td', { className: 'mono wide', textContent: (s.ports || []).join(', ') }), el('td', { className: 'mono dim wide', textContent: c.where === 'cloud' ? '' : c.ip }), el('td', { className: 'acts' }, ...actions(c)))]; })));
   } else if (view.page === 'compose') {
-    $('p-list').replaceChildren(!projects.length ? el('div', { className: 'empty' }, el('div', { textContent: 'No projects yet. Paste a compose.yaml and its services start together, connected by name.' }), el('button', { textContent: 'New project', onclick: () => editProject(null) })) : table([['Project'], ['Services'], ['']],
-      projects.map((p) => { const m = members(p), up = m.filter((c) => live.has(c.name) || waiting.has(c.name)).length; return el('tr', {},
-        el('td', {}, el('span', { className: 'dot ' + (up ? 'running' : '') }), el('button', { className: 'link', textContent: p.name, onclick: () => editProject(p) })), el('td', { className: 'dim', textContent: m.length ? up + ' of ' + m.length + ' started' : 'not started yet' }),
+    $('p-list').replaceChildren(!projects.length ? el('div', { className: 'empty' }, el('div', { textContent: 'No projects yet. Paste a compose.yaml and its services start together, connected by name.' }), el('button', { textContent: 'New project', onclick: () => editProject(null) })) : table([['Project'], ['Services'], ...(cloud ? [['Runs in']] : []), ['']],
+      projects.map((p) => { const m = members(p), up = m.filter((c) => isOn(c) || waiting.has(c.name)).length; return el('tr', {},
+        el('td', {}, el('span', { className: 'dot ' + (up ? 'running' : '') }), el('button', { className: 'link', textContent: p.name, onclick: () => editProject(p) })), el('td', { className: 'dim', textContent: m.length ? up + ' of ' + m.length + ' started' : 'not started yet' }), ...(cloud ? [el('td', {}, m.length ? placeSwitch(p, m) : el('span', { className: 'dim', textContent: 'start it once first' }))] : []),
         el('td', { className: 'acts' }, el('button', { textContent: 'Edit', onclick: () => editProject(p) }), up ? el('button', { textContent: 'Stop', onclick: () => { if (confirm('Stop ' + p.name + '? Files its containers wrote outside volumes will be lost.')) stopProject(p); } }) : el('button', { textContent: 'Start', onclick: () => startProject(p).catch((e) => alert(e.message)) }), el('button', { textContent: 'Delete', className: 'bad', onclick: () => removeProject(p) }))); })));
   } else if (view.page === 'volumes') {
     const total = (vols || []).reduce((a, v) => a + v.used, 0); $('v-size').textContent = vols && vols.length ? sizeText(total) + ' in this browser' + (room ? ', about ' + (room / 2 ** 30).toFixed(0) + ' GB more allowed' : '') : '';
-    $('v-list').replaceChildren(!vols ? el('div', { className: 'dim', textContent: 'Loading…' }) : !vols.length ? el('div', { className: 'empty', textContent: 'No volumes yet. A volume keeps the files of one directory when its container stops. Name one when you run an image, or use a Compose file that has volumes.' }) : table([['Volume'], ['Size'], ['Used by'], ['Created', 'wide'], ['']],
-      vols.map((v) => { const by = list.filter((c) => volumesOf(c).includes(v.name)); return el('tr', {},
-        el('td', {}, el('span', { className: 'dot ' + (v.busy ? 'running' : '') }), el('span', { className: 'mono', textContent: v.name })), el('td', { className: 'dim', textContent: sizeText(v.used) }), el('td', { className: 'dim', textContent: by.map((c) => c.name).join(', ') || (v.busy ? 'another tab' : 'nothing') }),
-        el('td', { className: 'dim wide', textContent: new Date(v.created).toLocaleString() }), el('td', { className: 'acts' }, el('button', { textContent: 'Delete', className: 'bad', disabled: v.busy, title: v.busy ? 'Stop its container first' : '', onclick: () => dropVolume(v, by) }))); })));
+    $('v-list').replaceChildren(!vols ? el('div', { className: 'dim', textContent: 'Loading…' }) : !vols.length && !copies.length ? el('div', { className: 'empty', textContent: 'No volumes yet. A volume keeps the files of one directory when its container stops. Name one when you run an image, or use a Compose file that has volumes.' }) : table([['Volume'], ['Size'], ['Used by'], ...(cloud ? [['Cloud copy']] : []), ['Created', 'wide'], ['']],
+      [...copies.filter((c) => !vols.some((v) => v.name === c.name)).map((c) => el('tr', {}, el('td', {}, el('span', { className: 'dot' }), el('span', { className: 'mono', textContent: c.name })), el('td', { className: 'dim', textContent: 'not in this browser' }), el('td', { className: 'dim', textContent: c.run || 'nothing' }), cloudCell(null, c), el('td', { className: 'wide' }), el('td'))), ...vols.map((v) => { const by = list.filter((c) => volumesOf(c).includes(v.name)); return el('tr', {},
+        el('td', {}, el('span', { className: 'dot ' + (v.busy ? 'running' : '') }), el('span', { className: 'mono', textContent: v.name })), el('td', { className: 'dim', textContent: sizeText(v.used) }), el('td', { className: 'dim', textContent: by.map((c) => c.name).join(', ') || (v.busy ? 'another tab' : 'nothing') }), ...(cloud ? [cloudCell(v, copies.find((c) => c.name === v.name))] : []),
+        el('td', { className: 'dim wide', textContent: new Date(v.created).toLocaleString() }), el('td', { className: 'acts' }, el('button', { textContent: 'Delete', className: 'bad', disabled: v.busy, title: v.busy ? 'Stop its container first' : '', onclick: () => dropVolume(v, by) }))); })]));
+  } else if (view.page === 'account') {
+    if (!cloud) { go('containers'); return; } if ($('account').contains(document.activeElement) && ['a-limit', 'a-mail', 'a-code'].includes(document.activeElement.id)) drawn = ''; else $('account').replaceChildren(...accountPage());
   } else if (view.page === 'images') {
     $('i-size').textContent = ims.length ? MB(ims.reduce((a, i) => a + i.size, 0)) + ' in this browser' : '';
     $('i-list').replaceChildren(!ims.length ? emptyBox('No images yet. An image is kept here after its first run.') : table([['Image'], ['Size'], ['Downloaded', 'wide'], ['']],
@@ -529,20 +661,23 @@ function render() {
     const s = stateOf(c), l = live.get(c.name), web = (s.ports || []).filter((p) => WEB.includes(p));
     $('d-name').textContent = c.name; $('d-state').replaceChildren(el('span', { className: 'dot ' + s.state }), describe(s)); $('d-acts').replaceChildren(...actions(c));
     for (const b of document.querySelectorAll('[data-tab]')) { b.className = b.dataset.tab === view.tab ? 'on' : ''; if (b.dataset.tab === 'web') b.disabled = !(s.state === 'running' && (s.ports || []).length);
-      if (b.dataset.tab === 'shell' || b.dataset.tab === 'files') b.disabled = !READY.includes(s.state); if (b.dataset.tab === 'term') b.textContent = s.interactive === false ? 'Logs' : 'Terminal'; }
+      if (b.dataset.tab === 'shell' || b.dataset.tab === 'files') b.disabled = c.where === 'cloud' || !READY.includes(s.state); if (b.dataset.tab === 'term') b.textContent = s.interactive === false ? 'Logs' : 'Terminal'; if (c.where === 'cloud') b.disabled = b.dataset.tab !== 'info'; }
     const all = s.ports || [], port = l && all.includes(l.port) ? l.port : web[0] || all[0];
     $('d-web').hidden = !(l && view.tab === 'web' && s.state === 'running'); $('d-port').hidden = all.length < 2;
     $('d-port').replaceChildren(...all.map((p) => new Option('port ' + p, p, false, p === port))); $('d-port').onchange = () => { l.port = +$('d-port').value; drawn = ''; render(); };
     $('d-reload').onclick = () => { try { l.frame.contentDocument.getElementById('wv-reload').click(); } catch (_) {} };
     if (l && shown === 'frame') { try { l.frame.contentWindow.__lotShow && l.frame.contentWindow.__lotShow(view.tab, port); } catch (_) {} }
-    const rows = [['Image', c.image], ['Status', describe(s)], ['Address', c.ip + '  (other containers started later can use the name ' + c.name + ')'], ['Ports', (s.ports || []).join(', ') || 'none known'],
+    const r = c.where === 'cloud' && runs.get(c.run), rows = [['Image', c.image], ['Status', describe(s)], ...(c.where === 'cloud' ? [['Runs in', 'the cloud, size ' + LotPlans.SIZES[c.size || 's'].name], ['This run', r ? r.seconds + ' s, ' + dollars(r.cost) : 'not started'], ...(r && r.url ? [['Web page', el('a', { href: r.url, target: '_blank', rel: 'noreferrer', textContent: r.url })]] : [])] : [['Address', c.ip + '  (other containers started later can use the name ' + c.name + ')'], ['Ports', (s.ports || []).join(', ') || 'none known']]),
       ['Command', c.cmd.length ? c.cmd.join(' ') : "the image's own"], ['Volumes', ((c.opts && c.opts.volumes) || []).map((v) => v.name + '  at ' + v.to).join('\n') || 'none'], ['Variables', c.env.map((e) => e.split('=')[0]).join('\n') || 'none'], ...(c.project ? [['Project', c.project + ', service ' + c.service], ['Restart', c.restart + (l && l.restarts ? ', restarted ' + l.restarts + ' times' : '')]] : []), ['Created', new Date(c.created).toLocaleString()]];
-    $('info').replaceChildren(el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { className: 'mono', textContent: v })])));
+    $('info').replaceChildren(el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { className: 'mono' }, v)])), ...(r && logText ? [el('pre', { textContent: logText })] : []));
     if (!l && view.tab !== 'info') { view.tab = 'info'; drawn = ''; render(); }
   }
 }
 $('n-containers').onclick = $('back').onclick = () => go('containers');
-$('n-images').onclick = () => go('images'); $('n-compose').onclick = () => go('compose'); $('n-volumes').onclick = () => { go('volumes'); loadVolumes(); };
+const hubShow = () => { let h = null; try { h = JSON.parse(sessionStorage.getItem('lot.hub')); } catch (_) {} $('hub-who').textContent = h ? h.user : 'not used'; $('hub-form').hidden = !!h; $('hub-out').hidden = !h; $('hub-form').style.display = h ? 'none' : ''; };
+$('hub-form').onsubmit = (e) => { e.preventDefault(); sessionStorage.setItem('lot.hub', JSON.stringify({ user: $('hub-user').value.trim(), token: $('hub-token').value.trim() })); $('hub-token').value = ''; hubShow(); }; $('hub-out').onclick = () => { sessionStorage.removeItem('lot.hub'); hubShow(); }; hubShow();
+if (location.hash === '#account' && cloud) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => go('account')); }
+$('n-images').onclick = () => go('images'); $('n-compose').onclick = () => go('compose'); $('n-volumes').onclick = () => { go('volumes'); loadVolumes(); }; $('n-account').onclick = () => { go('account'); refreshCloud(); };
 for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => go('detail', view.name, b.dataset.tab);
 
 // ── Run ─────────────────────────────────────────────────────────────────────

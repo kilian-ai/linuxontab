@@ -912,7 +912,11 @@ class WispSlirp {
     let relayDeclinedV2 = false;
     try { relayDeclinedV2 = sessionStorage.getItem(noV2Key) === '1'; } catch (_) {}
     const offering = this.#wispOffer && !relayDeclinedV2;
-    this.#ws = openWispTransport(this.#url, offering ? ['wisp-v2'] : undefined);
+    // Signed in to the cloud, dockerontab.html keeps a ticket here, so that the
+    // relay counts for the account. It is for that relay's address only.
+    let ticket = '';
+    try { const t = JSON.parse(sessionStorage.getItem('lot.relay')); if (t && t.url === this.#url && t.expires > Date.now() + 5000) ticket = '?ticket=' + t.ticket; } catch (_) {}
+    this.#ws = openWispTransport(this.#url + ticket, offering ? ['wisp-v2'] : undefined);
     this.#ws.binaryType = 'arraybuffer';
     this.#ws.onopen = () => {
       console.log('[WISP] WebSocket open');
@@ -2103,7 +2107,7 @@ class WispSlirp {
   // One HTTPS GET for the container registry client (lot-oci.js): request
   // headers, no redirects, and a 200/206 body handed over as it arrives.
   // Certificates are checked as in #tlsFetch, and the relay sees ciphertext.
-  async streamGet(url, { headers = {}, onData } = {}) {
+  async streamGet(url, { headers = {}, onData, method = 'GET' } = {}) {
     const u = new URL(url);
     if (u.protocol !== 'https:') throw new Error('not an https address: ' + u.host);
     const lib = await lotTls();
@@ -2153,7 +2157,7 @@ class WispSlirp {
         res = { status: +m[1], headers: new Headers(), body: null };
         for (const l of lines.slice(1)) { const c = l.indexOf(':'); if (c > 0) { try { res.headers.append(l.slice(0, c).trim(), l.slice(c + 1).trim()); } catch (_) {} } }
         const rest = head.subarray(e + 4), len = res.headers.get('content-length');
-        if (res.status === 204 || res.status === 304) { done(); return; }
+        if (method === 'HEAD' || res.status === 204 || res.status === 304) { done(); return; }
         if (/chunked/i.test(res.headers.get('transfer-encoding') || '')) mode = 'chunked';
         else if (len !== null) { mode = 'length'; left = +len; if (!left) { done(); return; } }
         else mode = 'close';
@@ -2168,7 +2172,7 @@ class WispSlirp {
       s.onClose = () => tls.end();
       s.onData = (b) => { arm(); tls.feed(b); };
       arm();
-      let req = 'GET ' + (u.pathname || '/') + u.search + ' HTTP/1.1\r\nHost: ' + u.host + '\r\nUser-Agent: LinuxOnTab\r\nAccept-Encoding: identity\r\nConnection: close\r\n';
+      let req = method + ' ' + (u.pathname || '/') + u.search + ' HTTP/1.1\r\nHost: ' + u.host + '\r\nUser-Agent: LinuxOnTab\r\nAccept-Encoding: identity\r\nConnection: close\r\n';
       for (const [k, v] of Object.entries(headers)) req += k + ': ' + String(v).replace(/[\r\n]/g, '') + '\r\n';
       if (!headers.Accept) req += 'Accept: */*\r\n';
       tls.write(new TextEncoder().encode(req + '\r\n'));
@@ -3651,7 +3655,8 @@ async function lotImageDisk(ref, slirp, { say, refresh, onProgress = () => {} })
   say('looking up ' + name + ' ...');
   const http = (url, o) => slirp.streamGet(url, o);
   let resolved;
-  try { resolved = await LotOci.resolve(ref, { http }); }
+  let auth = null; try { auth = JSON.parse(sessionStorage.getItem('lot.hub')); } catch (_) {}      // { user, token } for Docker Hub, if the person signed in
+  try { resolved = await LotOci.resolve(ref, { http, auth }); }
   catch (e) { const have = refresh && await load(rec); if (have) { say('could not check for a newer version (' + e.message + '), using the one kept here', 33); return have; } throw e; }
   if (rec && rec.digest === resolved.m.digest) { const have = await load(rec); if (have) return have; }
   const t0 = performance.now();
