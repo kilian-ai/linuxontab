@@ -15,6 +15,8 @@
   "compatibility_date": "2026-08-10",
 
   "r2_buckets": [
-    { "binding": "ROOTFS", "bucket_name": "linuxontab-rootfs" }
+    { "binding": "ROOTFS", "bucket_name": "linuxontab-rootfs" },
+    // Public Docker Hub images, filled by functions/oci/v2 (lib/ocicache.js); objects expire after 30 days.
+    { "binding": "IMAGES", "bucket_name": "linuxontab-images" }
   ]
 }

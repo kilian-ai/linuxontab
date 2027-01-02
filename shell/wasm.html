@@ -3640,6 +3640,19 @@ function blobDisk(blob) {
 // record per name in localStorage (console.html lists and deletes them).
 const IMAGE_CACHE = 'lot-container-images-v1';
 const imageKey = (digest) => './container-image/' + digest.replace(':', '-');
+// The same as slirp.streamGet, for an address on this site.
+async function siteGet(url, { headers = {}, onData, method = 'GET' } = {}) {
+  const stop = new AbortController(); let idle;
+  const arm = () => { clearTimeout(idle); idle = setTimeout(() => stop.abort(), 30000); };
+  try {
+    arm();
+    const r = await fetch(url, { method, headers, signal: stop.signal, credentials: 'omit', cache: 'no-store', redirect: 'error' });
+    const kept = [], ok = r.status === 200 || r.status === 206, rd = r.body && r.body.getReader(); let n = 0;
+    for (let x; rd && !(x = await rd.read()).done;) { arm(); if (onData && ok) onData(x.value, r.status); else { kept.push(x.value); n += x.value.length; } }
+    const body = new Uint8Array(n); n = 0; for (const b of kept) { body.set(b, n); n += b.length; }
+    return { status: r.status, headers: r.headers, body };
+  } catch (e) { stop.abort(); throw e; } finally { clearTimeout(idle); }
+}
 async function lotImageDisk(ref, slirp, { say, refresh, onProgress = () => {} }) {
   const name = LotOci.parseRef(ref).name, recKey = 'lot.oci.' + name;
   let cache = null; try { cache = await caches.open(IMAGE_CACHE); } catch (_) {}
@@ -3653,10 +3666,11 @@ async function lotImageDisk(ref, slirp, { say, refresh, onProgress = () => {} })
   };
   if (!refresh) { const have = await load(rec); if (have) return have; }
   say('looking up ' + name + ' ...');
-  const http = (url, o) => slirp.streamGet(url, o);
+  const ours = location.origin + '/oci/v2/';          // the site's own image cache: not through the relay
+  const http = (url, o) => url.startsWith(ours) ? siteGet(url, o) : slirp.streamGet(url, o);
   let resolved;
   let auth = null; try { auth = JSON.parse(sessionStorage.getItem('lot.hub')); } catch (_) {}      // { user, token } for Docker Hub, if the person signed in
-  try { resolved = await LotOci.resolve(ref, { http, auth }); }
+  try { resolved = await LotOci.resolve(ref, { http, auth, cache: ours }); }
   catch (e) { const have = refresh && await load(rec); if (have) { say('could not check for a newer version (' + e.message + '), using the one kept here', 33); return have; } throw e; }
   if (rec && rec.digest === resolved.m.digest) { const have = await load(rec); if (have) return have; }
   const t0 = performance.now();

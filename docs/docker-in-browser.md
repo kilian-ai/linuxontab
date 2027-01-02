@@ -117,3 +117,18 @@ Safari counts a wasm memory's whole initial size and has room for only ~15 memor
 ## Docker Hub's limit
 
 Images from Docker Hub are looked up there and downloaded from Google's mirror, which does not use up Docker Hub's limit for our shared address: see `tools/registry-test.mjs`.
+
+### Our own image cache
+
+`/oci/v2/` on the site (`cloudflare/lib/ocicache.js`) keeps public Docker Hub images in R2. A layer is fetched once, from the mirror or
+Docker Hub, and then served to everybody straight from the site, not through the relay. Without the bucket the page gets a 503 and
+uses the mirror through the relay, as it does whenever the cache fails.
+
+- The bucket is `linuxontab-images`, bound as `IMAGES` in `cloudflare/wrangler.jsonc`. To deploy to another account, create it first (`npx wrangler r2 bucket create linuxontab-images`): binding a bucket that does not exist makes the deploy fail.
+- So that it does not grow forever, objects are deleted after 30 days (`npx wrangler r2 bucket lifecycle add linuxontab-images old-images --expire-days 30`). Deleted images are fetched again when somebody needs them.
+- Optional shared Docker account, for images the mirror lacks: `npx wrangler pages secret put DOCKERHUB_USER` and `DOCKERHUB_TOKEN` (an access token that can only read public repositories). It is used only for the one request Docker Hub counts, after an anonymous look has shown that the image is public.
+- Private images and pulls with somebody's own Docker Hub account never touch it. Checksums are checked by R2 and again in the page.
+- It answers only requests that a browser marks as coming from our own pages. A program can fake that mark, so add a Cloudflare rate limit rule for `/oci/*` if it gets misused.
+- Only Docker Hub images; other registries still go through the relay. Layers over 2 GiB are passed on but not kept.
+
+Tests: `node tools/image-cache-test.mjs`. In Cloudflare's local runtime: `npx wrangler pages dev public --r2 IMAGES`, with `--compatibility-date` if the installed runtime is older than the one in `wrangler.jsonc`.

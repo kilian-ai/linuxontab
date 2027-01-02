@@ -117,13 +117,14 @@
       if (what.startsWith('sha256:') && what !== digest) throw new Error('image description does not match its checksum');
       return { digest, json: JSON.parse(dec.decode(a.body)) };
     };
-    // From the mirror if it has exactly this; r.from is then where the layers come from too.
+    // From our own cache or the mirror if they have exactly this; r.from is then where the layers come from too.
     const fetchIt = async (digest) => {
-      if (r.mirror) try { const x = await ask(digest, r.mirror); r.from = r.mirror; return x; } catch (_) { r.from = ''; }
+      for (const at of [r.cache, r.mirror]) if (at) try { const x = await ask(digest, at); r.from = at; return x; } catch (_) { r.from = ''; }
       return ask(digest);
     };
     let want = r.digest, m;
-    if (!want && r.mirror) {
+    if (!want && r.cache) try { m = await ask(r.tag, r.cache); r.from = r.cache; } catch (_) { r.cache = ''; }      // no cache here, or not in it
+    if (!m && !want && r.mirror) {
       try { want = (await c.get(r.api + '/manifests/' + r.tag, { Accept: ACCEPT }, undefined, 'HEAD')).headers.get('docker-content-digest') || ''; }
       catch (e) { if (!e.busy) throw e; m = await ask(r.tag, r.mirror).catch(() => { throw e; }); r.from = r.mirror; }
     }
@@ -145,7 +146,7 @@
     const out = new Uint8Array(size);
     const fetchPart = async (from, to, tries = 4) => {
       for (let t = 1; ; t++) {
-        let at = from; const url = (t <= 2 && r.from || r.api) + '/blobs/' + d;     // the mirror may have let go of a layer
+        let at = from; const url = ((t === 1 || t === 2 && r.from !== r.cache ? r.from : t === 2 && r.mirror) || r.api) + '/blobs/' + d;     // the cache or the mirror may have let go of a layer
         try {
           const a = await c.get(url, from === 0 && to === size ? {} : { Range: 'bytes=' + from + '-' + (to - 1) }, (b, status) => {
             if (status === 200 && from > 0) throw Object.assign(new Error('ranges ignored'), { whole: true });
@@ -346,8 +347,8 @@
   }
 
   // ── Pull ──────────────────────────────────────────────────────────────────
-  async function resolve(ref, { http, auth = null }) {
-    const r = parseRef(ref), c = client(http, r, auth); if (r.host === 'docker.io' && !auth) r.mirror = MIRROR + r.repo;
+  async function resolve(ref, { http, auth = null, cache = '' }) {
+    const r = parseRef(ref), c = client(http, r, auth); if (r.host === 'docker.io' && !auth) { r.mirror = MIRROR + r.repo; r.cache = cache && cache + r.repo; }
     const m = await manifest(c, r);
     return { r, c, m };
   }
