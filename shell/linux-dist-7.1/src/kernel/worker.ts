@@ -14,6 +14,9 @@ import {
   allocate_user_memory,
   USER_MEMORY_DEFAULT_MIN_PAGES,
   USER_MEMORY_HOST_MAX_PAGES,
+  program_maximum_pages,
+  with_memory,
+  fork_maximum_pages,
   release_unused_memories,
   HALT_KERNEL,
   is_worker_halted,
@@ -579,7 +582,7 @@ const NR_WASM_GET_ARGS = 245;
         pending_module_bytes = null;
         pending = null;
         try {
-          pending_module_bytes = new Uint8Array(size >>> 0);
+          pending_module_bytes = with_memory(() => new Uint8Array(size >>> 0));
           return 0;
         } catch {
           return -12; // out of memory
@@ -626,7 +629,7 @@ const NR_WASM_GET_ARGS = 245;
             return -8; // exec format error
           }
 
-          module = new WebAssembly.Module(bytes);
+          module = with_memory(() => new WebAssembly.Module(bytes));
           if (!user_module_imports_supported(module)) {
             return -8; // exec format error
           }
@@ -637,7 +640,7 @@ const NR_WASM_GET_ARGS = 245;
             try {
               patched = export_stack_pointer(bytes, COMPAT_SP_EXPORT);
             } catch {}
-            if (patched) module = new WebAssembly.Module(patched);
+            if (patched) module = with_memory(() => new WebAssembly.Module(patched!));
           }
 
           minimum = Number(memory_import.type.minimum);
@@ -656,7 +659,7 @@ const NR_WASM_GET_ARGS = 245;
           // 42 MB node binary, its libraries, V8's heap and Blink's page
           // tables, and ran out of 256 MiB mid-run (random guest SIGSEGVs).
           const big_memory = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_big_memory");
-          if (!wali_module && !big_memory) maximum = Math.min(maximum, USER_MEMORY_DEFAULT_MAX_PAGES);
+          if (!wali_module && !big_memory) maximum = program_maximum_pages(Math.min(maximum, USER_MEMORY_DEFAULT_MAX_PAGES), bytes.length);
           maximum = Math.min(maximum, Math.max(minimum, USER_MEMORY_HOST_MAX_PAGES));
           // Start C processes at 128 MiB like the 6.1 host did (its random
           // 2048-3048 pages). This is not just headroom: a process whose heap
@@ -981,7 +984,8 @@ function copy_used(source: Uint8Array, destination: Uint8Array, fork_map: number
 function copy_user_context(original: UserContext, fork_map: number): UserContext {
   const source = memory_bytes(original.memory, 0);
   if (!source) throw new RangeError("invalid source memory");
-  const copied = allocate_user_memory(source.byteLength / 0x10000, original.maximum_pages);
+  const pages = source.byteLength / 0x10000;
+  const copied = allocate_user_memory(pages, fork_maximum_pages(original.maximum_pages, pages));
   const destination = memory_bytes(copied.memory, 0, source.byteLength);
   if (!destination) throw new RangeError("invalid destination memory");
   copy_used(source, destination, fork_map);

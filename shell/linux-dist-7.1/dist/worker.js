@@ -1692,16 +1692,45 @@ var is_v8 = /Chrome|Node\.js/.test(user_agent);
 var is_ios = /iPhone|iPad|iPod/.test(user_agent);
 var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
 var USER_MEMORY_DEFAULT_MIN_PAGES = is_ios ? 256 : 2048;
-var USER_MEMORY_HOST_MAX_PAGES = is_ios ? 8192 : is_webkit ? 16384 : 65536;
+var USER_MEMORY_HOST_MAX_PAGES = is_ios ? 3072 : is_webkit ? 16384 : 65536;
+function program_maximum_pages(maximum, program_bytes) {
+  return is_ios && program_bytes < 3 * 2 ** 20 ? Math.min(maximum, 1024) : maximum;
+}
+function fork_maximum_pages(maximum, pages) {
+  return is_ios ? Math.min(maximum, Math.max(1536, pages + 512)) : maximum;
+}
 function release_unused_memories() {
+  if (is_ios) {
+    for (let i = 0; i < 2; i++) {
+      try {
+        new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+      } catch {
+      }
+    }
+    return;
+  }
   if (!is_v8) return;
   try {
     new ArrayBuffer(512 * 2 ** 20).transfer?.(0);
   } catch {
   }
 }
-function allocate_user_memory(initial_pages, maximum_pages) {
+function with_memory(make) {
   for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
+    try {
+      return make();
+    } catch (error) {
+      if (!(error instanceof RangeError) && !/memory/i.test(String(error))) throw error;
+      release_unused_memories();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+  return make();
+}
+function allocate_user_memory(initial_pages, maximum_pages) {
+  const wanted = maximum_pages;
+  for (let i = 0; (is_v8 || is_webkit) && i < (is_ios ? 80 : 30); i++) {
+    if (is_ios && i) maximum_pages = Math.min(wanted, Math.max(initial_pages + 256, i < 4 ? 2048 : 1536));
     try {
       return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
     } catch {
@@ -2197,7 +2226,7 @@ function user_imports({
         pending_module_bytes = null;
         pending = null;
         try {
-          pending_module_bytes = new Uint8Array(size >>> 0);
+          pending_module_bytes = with_memory(() => new Uint8Array(size >>> 0));
           return 0;
         } catch {
           return -12;
@@ -2229,7 +2258,7 @@ function user_imports({
           if (memories.definitions.length !== 0 || memories.imports.length !== 1 || !memory_import || memory_import.module !== "env" || memory_import.name !== "memory" || memory_import.type.address !== "i32" || !memory_import.type.shared || memory_import.type.maximum === void 0) {
             return -8;
           }
-          module = new WebAssembly.Module(bytes);
+          module = with_memory(() => new WebAssembly.Module(bytes));
           if (!user_module_imports_supported(module)) {
             return -8;
           }
@@ -2239,14 +2268,14 @@ function user_imports({
               patched = export_stack_pointer(bytes, COMPAT_SP_EXPORT);
             } catch {
             }
-            if (patched) module = new WebAssembly.Module(patched);
+            if (patched) module = with_memory(() => new WebAssembly.Module(patched));
           }
           minimum = Number(memory_import.type.minimum);
           declared_max = Number(memory_import.type.maximum);
           maximum = Math.min(declared_max, rlimit_pages);
           const wali_module = WebAssembly.Module.imports(module).some((i) => i.module === "wali");
           const big_memory = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_big_memory");
-          if (!wali_module && !big_memory) maximum = Math.min(maximum, USER_MEMORY_DEFAULT_MAX_PAGES);
+          if (!wali_module && !big_memory) maximum = program_maximum_pages(Math.min(maximum, USER_MEMORY_DEFAULT_MAX_PAGES), bytes.length);
           maximum = Math.min(maximum, Math.max(minimum, USER_MEMORY_HOST_MAX_PAGES));
           const small_start = WebAssembly.Module.exports(module).some((e) => e.name === "__lot_small_start");
           if (!wali_module && !small_start) minimum = Math.max(minimum, Math.min(USER_MEMORY_DEFAULT_MIN_PAGES, maximum));
@@ -2522,7 +2551,8 @@ function copy_used(source, destination, fork_map) {
 function copy_user_context(original, fork_map) {
   const source = memory_bytes(original.memory, 0);
   if (!source) throw new RangeError("invalid source memory");
-  const copied = allocate_user_memory(source.byteLength / 65536, original.maximum_pages);
+  const pages = source.byteLength / 65536;
+  const copied = allocate_user_memory(pages, fork_maximum_pages(original.maximum_pages, pages));
   const destination = memory_bytes(copied.memory, 0, source.byteLength);
   if (!destination) throw new RangeError("invalid destination memory");
   copy_used(source, destination, fork_map);

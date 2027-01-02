@@ -115,23 +115,74 @@ const is_v8 = /Chrome|Node\.js/.test(user_agent);
 const is_ios = /iPhone|iPad|iPod/.test(user_agent);
 const is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
 /*
- * Safari reserves a memory's maximum and has room for about fifteen of 4 GiB
- * in a page (measured on iOS 26). Programs that ask for that much get less.
+ * Safari reserves a memory's maximum, in an area that all array buffers share:
+ * 64 GiB on a Mac and in the iOS simulator, but 16 GiB on a real iPhone. There
+ * the first three memories take 4 GiB each, whatever their maximum is, so that
+ * all processes together have about 3.7 GiB. When it is full, fork fails and
+ * then Safari ends the page (WebKit: Gigacage.h, maxNumWasmFastMemories).
  */
 /*
  * What a C program starts with. An iPhone kills a page that uses too much, and
  * fork writes all of the copy, so programs start at 16 MiB there and grow.
  */
 export const USER_MEMORY_DEFAULT_MIN_PAGES = is_ios ? 256 : 2048;
-export const USER_MEMORY_HOST_MAX_PAGES = is_ios ? 8192 : is_webkit ? 16384 : 65536;
+export const USER_MEMORY_HOST_MAX_PAGES = is_ios ? 3072 : is_webkit ? 16384 : 65536;
+/* On an iPhone, small programs (the shell and its tools) get 64 MiB at most. */
+export function program_maximum_pages(maximum: number, program_bytes: number): number {
+  return is_ios && program_bytes < 3 * 2 ** 20 ? Math.min(maximum, 1024) : maximum;
+}
+/* And a forked copy 96 MiB, or 32 MiB more than it has: most of them soon run another program. */
+export function fork_maximum_pages(maximum: number, pages: number): number {
+  return is_ios ? Math.min(maximum, Math.max(1536, pages + 512)) : maximum;
+}
+/*
+ * Of an iPhone's three 4 GiB areas, the machine's own memories use two. Programs
+ * must not get the third: when one that had it ends, and a small array then lands
+ * in the gap, every new memory first asks for 4 GiB in vain, and meanwhile other
+ * requests fail. So the machine keeps it. If it is taken, this costs 64 KiB each.
+ */
+export function hold_fast_memories(): WebAssembly.Memory[] {
+  const held: WebAssembly.Memory[] = [];
+  try { while (is_ios && held.length < 2) held.push(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })); } catch { /* as it is */ }
+  return held;
+}
 export function release_unused_memories(): void {
+  // Once its few 4 GiB areas are taken, Safari does a full collection before it makes any
+  // memory, so a tiny one will do. Two, in case the first still gets such an area.
+  // (Do not ask for a memory that cannot fit: that also collects, but other workers'
+  // requests fail meanwhile. And large array buffers only start a quick collection, which
+  // leaves older objects alone.)
+  if (is_ios) {
+    for (let i = 0; i < 2; i++) {
+      try { new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }); } catch { /* only the attempt matters */ }
+    }
+    return;
+  }
   if (!is_v8) return;
   try { (new ArrayBuffer(512 * 2 ** 20) as ArrayBuffer & { transfer?(n: number): ArrayBuffer }).transfer?.(0); } catch { /* only the attempt matters */ }
 }
 
+/* Anything that needs memory in a worker: make room and try again for three seconds before giving up. */
+export function with_memory<T>(make: () => T): T {
+  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
+    try {
+      return make();
+    } catch (error) {
+      if (!(error instanceof RangeError) && !/memory/i.test(String(error))) throw error;
+      release_unused_memories();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+  return make();
+}
+
 /* For a process, in its worker: processes that just ended may still hold theirs. */
 export function allocate_user_memory(initial_pages: number, maximum_pages: number) {
-  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
+  const wanted = maximum_pages;
+  for (let i = 0; (is_v8 || is_webkit) && i < (is_ios ? 80 : 30); i++) {
+    // An iPhone has room for about 20 programs of 192 MiB. When it is short, a program gets
+    // less, down to 96 MiB: most of them are small tools that end soon.
+    if (is_ios && i) maximum_pages = Math.min(wanted, Math.max(initial_pages + 256, i < 4 ? 2048 : 1536));
     try {
       return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
     } catch {

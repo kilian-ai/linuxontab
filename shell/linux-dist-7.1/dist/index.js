@@ -1237,6 +1237,14 @@ var user_agent = globalThis.navigator?.userAgent ?? "";
 var is_v8 = /Chrome|Node\.js/.test(user_agent);
 var is_ios = /iPhone|iPad|iPod/.test(user_agent);
 var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
+function hold_fast_memories() {
+  const held = [];
+  try {
+    while (is_ios && held.length < 2) held.push(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }));
+  } catch {
+  }
+  return held;
+}
 var WASM_USER_MEMORY_NONE = 0;
 var WASM_USER_MEMORY_SHARE = 1;
 var WASM_USER_MEMORY_COPY = 2;
@@ -3410,6 +3418,7 @@ async function read_resources() {
 var resources;
 var load_resources = () => resources ??= read_resources();
 var PAGE_SIZE = 65536;
+var held_memories = [];
 var KERNEL_MEMORY_MAXIMUM_PAGES = 65535;
 function kernel_initial_pages(memory, initcpio_size) {
   const maximum = BigInt(KERNEL_MEMORY_MAXIMUM_PAGES);
@@ -3489,6 +3498,7 @@ async function bootMachine(options) {
     );
     assert2(wasm_memory.buffer.byteLength === pages * PAGE_SIZE);
     const shm = options.commonMemory ? allocate_shm() : void 0;
+    if (!held_memories.length) held_memories.push(...hold_fast_memories());
     const devicetree = {
       "#address-cells": 1,
       "#size-cells": 1,

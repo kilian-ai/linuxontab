@@ -10,6 +10,7 @@ import { close_virtio_device, virtio_device_description, virtio_imports } from "
 import {
   allocate_shared_memory,
   allocate_shm,
+  hold_fast_memories,
   type Imports,
   type Instance,
   kernel_imports,
@@ -143,6 +144,7 @@ let resources: ReturnType<typeof read_resources> | undefined;
 const load_resources = () => (resources ??= read_resources());
 
 const PAGE_SIZE = 0x10000;
+const held_memories: WebAssembly.Memory[] = []; // see hold_fast_memories
 // Leave the final wasm32 page out so the physical-memory size fits in u32.
 const KERNEL_MEMORY_MAXIMUM_PAGES = 0xffff;
 
@@ -249,6 +251,7 @@ export async function bootMachine(options: BootMachineOptions): Promise<Machine>
     );
     assert(wasm_memory.buffer.byteLength === pages * PAGE_SIZE);
     const shm = options.commonMemory ? allocate_shm() : undefined;
+    if (!held_memories.length) held_memories.push(...hold_fast_memories());
 
     const devicetree: DeviceTreeNode = {
       "#address-cells": 1,

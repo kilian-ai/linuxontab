@@ -53,7 +53,8 @@
 </style>
 </head>
 <body>
-  <h1>LinuxOnTab <span class="dot">●</span> Console</h1>
+  <h1>LinuxOnTab <span class="dot">●</span> Developer console</h1>
+  <div class="sub"><strong>For containers, use <a href="./podsontab.html">PodsOnTab</a>.</strong> This page is for trying out LinuxOnTab itself.</div>
   <div class="sub">tabs are containers — every row below is a Linux kernel in a browser tab, networked over the in-browser LAN</div>
 
   <h2>Containers</h2>
@@ -74,7 +75,7 @@
     </div>
   </div>
 
-  <h2>Run a Docker image</h2>
+  <h2>Run a container image</h2>
   <div class="panel">
     <div class="runform">
       <label>image <input id="d-ref" size="26" placeholder="redis:alpine" list="d-known" autocapitalize="off" spellcheck="false"></label>
@@ -97,7 +98,7 @@
     </table>
   </div>
 
-  <h2>Docker Hub favourites <span class="badge">native builds</span></h2>
+  <h2>Popular images <span class="badge">native builds</span></h2>
   <div class="panel">
     <table>
       <thead><tr><th>image</th><th>runs</th><th>size</th><th></th></tr></thead>
@@ -315,7 +316,7 @@ const DOCKERHUB = [
   { name: 'hello-world', runs: 'lean', image: '', extra: { cmd: HELLO },
     what: 'prints a hello message' },
 ];
-const DOCKERHUB_MISSING = 'These are fast native builds. For the original image, or one that is not listed, use "Run a Docker image" above.';
+const DOCKERHUB_MISSING = 'These are fast native builds. For the original image, or one that is not listed, use "Run a container image" above.';
 function renderDockerHub() {
   const tb = $('dockerhub');
   tb.innerHTML = '';

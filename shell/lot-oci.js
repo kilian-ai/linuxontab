@@ -418,6 +418,8 @@ if [ ! -d $R/proc/1 ]; then
   [ -e $L/hosts ] && cat $L/hosts >> $R/etc/hosts
   [ -e $L/files ] && while read F M P; do dirname "$R$P" > /tmp/.ctr-dir; read D < /tmp/.ctr-dir; mkdir -p "$D"; cat $L/$F > "$R$P"; chmod $M "$R$P"; done < $L/files
   ip link set lo up 2>/dev/null
+  # MariaDB and MySQL give their first setup 30 tries of a second; too few here. Ten times that.
+  E=$R/usr/local/bin/docker-entrypoint.sh; [ -e $L/patient ] && [ -f $E ] && sed -i 's/in {30[.][.]0}/in {300..0}/' $E
   M=/proc/sys/fs/binfmt_misc; [ -e $M/register ] || mount -t binfmt_misc none $M
   [ -e $M/x86_64 ] && echo -1 > $M/x86_64
   echo ':x86_64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:'$L'/kx86:F' > $M/register
@@ -486,6 +488,7 @@ fi
       ...((opts.volumes || []).length ? { volumes: opts.volumes.map((v) => v.dev + ' ' + (v.nocopy ? 'empty' : 'copy') + ' ' + v.to + '\n').join('') } : {}),
       ...(files.length ? { files: files.map((f) => f.id + ' ' + (f.mode || 0o644).toString(8) + ' ' + f.to + '\n').join('') } : {}),
       ...Object.fromEntries(files.map((f) => [f.id, { data: f.data, mode: 0o600 }])),
+      ...((config.Env || []).some((e) => /^(MARIADB|MYSQL)_VERSION=/.test(e)) ? { patient: 'yes\n' } : {}),
       ...(opts.token ? { agent: { data: opts.token + '\n', mode: 0o600 } } : {}),
       kx86: { data: kx86, mode: 0o755 }, start: { data: START, mode: 0o755 }, name: name + '\n',
       spec: { data: specFile('/var/lib/lot-container/root', s), mode: 0o600 }, mode: (inter ? 'interactive' : 'service') + '\n',

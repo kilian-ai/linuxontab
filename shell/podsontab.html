@@ -91,9 +91,10 @@
   <button id="n-images">Images</button>
   <button id="n-volumes">Volumes</button>
   <button id="n-account" hidden>Plan and usage</button>
-  <div class="foot">Every container is a Linux in this tab. Closing the tab stops them all.<br><a href="./console.html">LinuxOnTab console</a></div>
+  <div class="foot">Every container is a Linux in this tab. Closing the tab stops them all.<br><a href="https://linuxontab.com/pods/quick-start/" target="_blank" rel="noopener">Quick start</a> · <a href="https://linuxontab.com/pods/manual/" target="_blank" rel="noopener">Manual</a><br><a href="./console.html">Developer console</a></div>
 </nav>
 <main>
+  <div id="again" class="note" role="status" hidden><span></span> <button>OK</button></div>
   <section id="containers">
     <div class="head"><h2>Containers</h2><span class="dim" id="count"></span><button class="go push" data-run>Run an image</button></div>
     <div id="c-list"></div>
@@ -135,6 +136,7 @@
     <div class="tabs"><button data-tab="term">Terminal</button><button data-tab="shell">Shell</button><button data-tab="files">Files</button><button data-tab="web">Web page</button><button data-tab="info">Details</button><span class="push" id="d-web" hidden><select id="d-port" aria-label="Port"></select> <button id="d-reload">Reload page</button></span></div>
   </section>
   <section id="info" hidden></section>
+  <div id="d-why" class="note bad" role="alert" hidden><span></span> <button>Reload the tab</button></div>
   <div id="stage"></div>
 </main>
 
@@ -191,7 +193,7 @@ new BroadcastChannel('lot-mgmt').onmessage = ({ data: m }) => {
   if (!m || m.type !== 'hb') return;
   const l = live.get(m.name);
   if (!l) { others.set(m.ip, Date.now()); return; }
-  l.hb = m; again(l, find(m.name)); render();
+  l.hb = m; if (m.state === 'running') l.ran = true; if (fresh(l, find(m.name))) return; again(l, find(m.name)); render();
 };
 const others = new Map();      // addresses used by containers in other tabs
 
@@ -224,20 +226,39 @@ async function start(c, { update } = {}) {
   try { const t = JSON.parse(sessionStorage.getItem('lot.relay')); if (cloud && t && t.url) q.set('wisp', t.url); } catch (_) {}        // the relay that the ticket is for
   const frame = el('iframe', { src: 'wasm.html?' + q, title: 'container ' + c.name });
   $('stage').append(frame);
-  live.set(c.name, { frame, hb: null, since: Date.now(), panes: {} });
+  live.set(c.name, { frame, hb: null, since: Date.now(), panes: {} }); noteOn();
   render();
 }
 function stop(c) {
   if (c.where === 'cloud') return stopCloud(c); const l = live.get(c.name); if (waiting.delete(c.name)) render(); if (!l) return Promise.resolve(); clearTimeout(l.timer); l.timer = 1; if (l.stopping) return l.stopping;
   const w = l.frame.contentWindow, mine = w && w.__lotVolumes;
-  if (!volumesOf(c).length || !mine || l.released || !l.hb || !['running', 'exited'].includes(l.hb.state)) { end(c, l); return Promise.resolve(); }
+  if (!volumesOf(c).length || !mine || l.released || !l.hb || !['running', 'exited'].includes(l.hb.state)) { l.stopping = end(c, l); render(); return l.stopping; }
   l.stopping = endProgram(l, 10).catch((e) => console.warn('stop ' + c.name + ': ' + e.message)).then(() => Promise.race([mine.release(), new Promise((r) => setTimeout(r, 15000))])).catch(() => {}).then(() => end(c, l)); render(); return l.stopping;
 }
-function end(c, l) { if (live.get(c.name) !== l) return; l.frame.remove(); for (const p of Object.values(l.panes)) { p.end(); p.el.remove(); } live.delete(c.name); render(); }
+// Ends its Linux, then gives its memory back. Without this the browser keeps the memories until this
+// page happens to collect its garbage, and after a few containers a new one finds none left.
+const freeMemory = () => {
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent)) { for (let i = 0; i < 2; i++) { try { new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }); } catch (_) {} } return; }
+  try { const b = new ArrayBuffer(512 * 2 ** 20); if (b.transfer) b.transfer(0); } catch (_) {}
+};
+async function end(c, l) {
+  if (live.get(c.name) !== l) return; const w = l.frame.contentWindow;
+  try { if (w && w.__lotClose) await Promise.race([w.__lotClose(), new Promise((r) => setTimeout(r, 4000))]); } catch (_) {}
+  if (live.get(c.name) !== l) return; l.frame.src = 'about:blank'; l.frame.remove(); for (const p of Object.values(l.panes)) { p.end(); p.el.remove(); } live.delete(c.name); noteOn(); render();
+  for (const t of [0, 300, 1500]) setTimeout(freeMemory, t);
+}
 async function rerun(c) {
   const l = live.get(c.name), w = l.frame.contentWindow;
   if (l.released) { try { await freeVolumes(c); await w.__lotVolumes.acquire(); l.released = false; } catch (e) { alert('Cannot start ' + c.name + ': ' + e.message); return; } }
-  w.__lotRerun();
+  freeMemory(); w.__lotRerun();
+}
+// No memory for a container that never ran: one more try, in a new Linux, once the old one's memory is back.
+const noMemory = (s) => /out of memory|cannot allocate memory|cannot map segment|no guest memory|no stack/i.test(s.why || s.error || '');
+const retried = new Set();
+function fresh(l, c) {
+  if (!c || l.ran || l.stopping || !['failed', 'exited'].includes(l.hb.state) || !l.hb.code && l.hb.state === 'exited' || !noMemory(l.hb) || retried.has(c.name)) return false;
+  retried.add(c.name); l.timer = 1; console.warn(c.name + ': ' + (l.hb.why || l.hb.error) + '; trying once more');
+  stop(c).then(() => new Promise((r) => setTimeout(r, 1500))).then(() => { if (list.includes(c)) start(c); }); render(); return true;
 }
 // restart: always | unless-stopped | on-failure, after 1 s, 2 s, 4 s ... up to a minute.
 function again(l, c) {
@@ -300,7 +321,10 @@ async function startProject(p) {
   for (const c of all) (async () => {
     for (const d of c.deps) for (const x = all.find((y) => y.service === d.service); ; await new Promise((r) => setTimeout(r, 400))) {
       if (p.run !== run || !waiting.has(c.name)) return; const s = stateOf(x), finish = d.when === 'service_completed_successfully';
-      if (finish ? s.state === 'exited' && !s.code : s.state === 'running' || (d.when === 'service_started' && s.state === 'exited')) break;
+      // Ready means: running for 5 seconds. A database that fails right after its start has not started.
+      const l = live.get(x.name); if (l) l.steady = s.state === 'running' ? l.steady || Date.now() : 0;
+      if (finish || d.when === 'service_started' ? s.state === 'exited' && !s.code : false) break;
+      if (!finish && s.state === 'running' && (!l || Date.now() - l.steady > 5000)) break;
       if (!d.required && ['failed', 'exited', 'blocked'].includes(s.state)) break;
       if (['failed', 'blocked', 'stopped'].includes(s.state) || (s.state === 'exited' && (finish || (x.restart || 'no') === 'no'))) { waiting.set(c.name, { state: 'blocked', on: x.name }); render(); return; }
       if (waiting.get(c.name).on !== x.name) { waiting.set(c.name, { state: 'waiting', on: x.name }); render(); }
@@ -602,12 +626,12 @@ const go = (page, name, tab) => { view = { page, name, tab: tab || 'term' }; dra
 const LABEL = { stopped: 'stopped', downloading: 'downloading', starting: 'starting', stopping: 'stopping', running: 'running', exited: 'exited', failed: 'failed' };
 const describe = (s) => s.state === 'moving' ? s.text : s.trouble && s.state !== 'stopping' ? 'trouble: ' + s.trouble : s.state === 'downloading' && s.total ? 'downloading ' + Math.round(100 * s.done / s.total) + '% of ' + MB(s.total)
   : s.state === 'waiting' ? (s.on ? 'waiting for ' + s.on : 'waiting') : s.state === 'blocked' ? 'not started: ' + s.on + ' failed'
-  : s.state === 'exited' ? 'exited with code ' + s.code : s.state === 'failed' ? 'failed: ' + s.error : LABEL[s.state] || s.state;
+  : s.state === 'exited' ? 'exited with code ' + s.code + (s.why ? ': ' + s.why : '') : s.state === 'failed' ? 'failed: ' + s.error : LABEL[s.state] || s.state;
 const WEB = [80, 3000, 5000, 8000, 8080, 8081, 8888, 9000];
 function actions(c) {
   const on = isOn(c) || (waiting.get(c.name) || {}).state === 'waiting', busy = ['stopping', 'moving'].includes(stateOf(c).state);
   if (busy) return [];
-  return [stateOf(c).state === 'exited' && c.where !== 'cloud' ? el('button', { textContent: 'Start', title: 'Run its command again. Its files are kept.', onclick: () => rerun(c) }) : on ? el('button', { textContent: 'Stop', onclick: () => { if (askStop(c, 'Stop')) Promise.resolve(stop(c)).catch((e) => alert(e.message)); } }) : el('button', { textContent: 'Start', onclick: () => start(c) }),
+  return [stateOf(c).state === 'exited' && c.where !== 'cloud' ? el('button', { textContent: 'Start', title: 'Run its command again. Its files are kept.', onclick: () => rerun(c) }) : on ? el('button', { textContent: 'Stop', onclick: () => { if (askStop(c, 'Stop')) Promise.resolve(stop(c)).catch((e) => alert(e.message)); } }) : el('button', { textContent: 'Start', onclick: () => { retried.delete(c.name); start(c); } }),
           ' ', el('button', { textContent: 'Delete', className: 'bad', onclick: () => remove(c) })];
 }
 const table = (heads, rows) => el('table', {}, el('thead', {}, el('tr', {}, ...heads.map((h) => el('th', { textContent: h[0], className: h[1] || '' })))), el('tbody', {}, ...rows));
@@ -616,7 +640,7 @@ const emptyBox = (text) => el('div', { className: 'empty' }, el('div', { textCon
 let drawn = '';                // rebuild only on change: a rebuild under the pointer loses clicks
 function render() {
   const ims = images();
-  const sig = JSON.stringify([view, cloudError, offers, asked, sessionStorage.getItem('lot.hub') ? 1 : 0, account, view.page === 'volumes' ? [copies, [...busyVolume]] : 0, view.page === 'detail' ? [logText, [...runs.values()].map((x) => x.seconds)] : 0, projects.map((p) => p.where), list.map((c) => c.where + (c.size || '')), view.page === 'volumes' ? vols : 0, projects.map((p) => p.name + p.yaml.length), list.map((c) => [c.name, describe(stateOf(c)), (stateOf(c).ports || []).join()]), ims.map((i) => i.name + i.digest)]);
+  const sig = JSON.stringify([view, cloudError, offers, asked, sessionStorage.getItem('lot.hub') ? 1 : 0, account, view.page === 'volumes' ? [copies, [...busyVolume]] : 0, view.page === 'detail' ? [logText, [...runs.values()].map((x) => x.seconds)] : 0, projects.map((p) => p.where), list.map((c) => c.where + (c.size || '')), view.page === 'volumes' ? vols : 0, projects.map((p) => p.name + p.yaml.length), list.map((c) => [c.name, describe(stateOf(c)), (stateOf(c).ports || []).join(), (stateOf(c).web || []).join()]), ims.map((i) => i.name + i.digest)]);
   if (sig === drawn) return; drawn = sig;
   for (const p of ['containers', 'compose', 'project', 'images', 'volumes', 'account', 'detail']) $(p).hidden = view.page !== p;
   $('n-containers').className = ['containers', 'detail'].includes(view.page) ? 'on' : ''; $('n-compose').className = ['compose', 'project'].includes(view.page) ? 'on' : ''; $('n-images').className = view.page === 'images' ? 'on' : ''; $('n-volumes').className = view.page === 'volumes' ? 'on' : ''; $('n-account').className = view.page === 'account' ? 'on' : '';
@@ -658,11 +682,13 @@ function render() {
       ims.map((i) => el('tr', {}, el('td', { className: 'mono', textContent: i.name }), el('td', { className: 'dim', textContent: MB(i.size) }), el('td', { className: 'dim wide', textContent: new Date(i.pulled).toLocaleDateString() }),
         el('td', { className: 'acts' }, el('button', { textContent: 'Run', onclick: () => openRun({ ref: i.name }) }), el('button', { textContent: 'Delete', className: 'bad', onclick: () => removeImage(i) }))))));
   } else if (c) {
-    const s = stateOf(c), l = live.get(c.name), web = (s.ports || []).filter((p) => WEB.includes(p));
+    const s = stateOf(c), l = live.get(c.name), web = s.web || [];
     $('d-name').textContent = c.name; $('d-state').replaceChildren(el('span', { className: 'dot ' + s.state }), describe(s)); $('d-acts').replaceChildren(...actions(c));
-    for (const b of document.querySelectorAll('[data-tab]')) { b.className = b.dataset.tab === view.tab ? 'on' : ''; if (b.dataset.tab === 'web') b.disabled = !(s.state === 'running' && (s.ports || []).length);
+    for (const b of document.querySelectorAll('[data-tab]')) { b.className = b.dataset.tab === view.tab ? 'on' : ''; if (b.dataset.tab === 'web') { b.disabled = !(s.state === 'running' && web.length); b.title = b.disabled ? 'For containers that serve a web page' : ''; }
       if (b.dataset.tab === 'shell' || b.dataset.tab === 'files') b.disabled = c.where === 'cloud' || !READY.includes(s.state); if (b.dataset.tab === 'term') b.textContent = s.interactive === false ? 'Logs' : 'Terminal'; if (c.where === 'cloud') b.disabled = b.dataset.tab !== 'info'; }
-    const all = s.ports || [], port = l && all.includes(l.port) ? l.port : web[0] || all[0];
+    const all = [...web].sort((a, b) => WEB.includes(b) - WEB.includes(a)), port = l && all.includes(l.port) ? l.port : all[0];
+    const bad = l && (s.state === 'failed' ? 'It did not start: ' + s.error : s.state === 'exited' && s.code && s.why ? 'It stopped with code ' + s.code + ': ' + s.why : '');
+    $('d-why').hidden = !bad; $('d-why').firstChild.textContent = (bad || '') + (/memory/i.test(bad || '') ? '. Reloading the tab frees all memory.' : ''); 
     $('d-web').hidden = !(l && view.tab === 'web' && s.state === 'running'); $('d-port').hidden = all.length < 2;
     $('d-port').replaceChildren(...all.map((p) => new Option('port ' + p, p, false, p === port))); $('d-port').onchange = () => { l.port = +$('d-port').value; drawn = ''; render(); };
     $('d-reload').onclick = () => { try { l.frame.contentDocument.getElementById('wv-reload').click(); } catch (_) {} };
@@ -694,6 +720,16 @@ $('run').querySelector('form').onsubmit = (e) => {
 };
 // Enter in a field must run, not press Cancel (the form's first button).
 $('run').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('r-go').click(); } });
+$('d-why').querySelector('button').onclick = () => location.reload();
+// What was on, so that the page can say why everything is stopped after a reload.
+const ON = 'lot.dot.on';
+function noteOn() { try { if (live.size) localStorage.setItem(ON, JSON.stringify([...live.keys()])); else localStorage.removeItem(ON); } catch (_) {} }
+{
+  let was = []; try { was = (JSON.parse(localStorage.getItem(ON)) || []).filter(find); } catch (_) {}
+  // Another tab may have them on: its heartbeats come every 3 seconds.
+  if (was.length) setTimeout(() => { if (others.size || live.size) return; localStorage.removeItem(ON); $('again').hidden = false; $('again').firstChild.textContent = 'This tab was closed or reloaded, so everything stopped. Your volumes and images are kept.'; }, 3500);
+  $('again').querySelector('button').onclick = () => { $('again').hidden = true; };
+}
 addEventListener('beforeunload', (e) => { if (live.size) e.preventDefault(); });
 render();
 </script>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LinuxOnTab WASM Shell — Linux kernel compiled to WebAssembly</title>
+<title>LinuxOnTab 2.0</title>
 <meta name="description" content="Linux kernel compiled to WebAssembly — boots in your browser with no emulation overhead. Powered by @tombl/linux.">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0b0d10">
@@ -3711,6 +3711,7 @@ function setDlProgress(label, loaded, total) {
 // What this container is doing, sent along with its heartbeats.
 // The echo of the start command; a narrow terminal breaks it over two lines.
 const lotStarted = new RegExp([...'/run/lot/start'].join('(?:\\s|\\x1b\\[[\\d;?]*[A-Za-z])*') + '\\r?\\n');
+const lotParamsHas = (k) => new URLSearchParams(location.search).has(k);
 let lotState = { state: new URLSearchParams(location.search).has('docker') ? 'starting' : 'running' }, lotStateTail = '';
 
 // ── guest I/O ──────────────────────────────────────────────────────────────────
@@ -3750,6 +3751,25 @@ async function doBoat() {
   const inputTransform = new TransformStream();
   consoleInputWriter = inputTransform.writable.getWriter();
 
+  // A container's log starts with the container: what Linux prints before its start
+  // command (kernel lines, the welcome text) is kept back, and shown only if that fails.
+  let hush = lotParamsHas('docker') && !lotParamsHas('verbose') ? '' : null;
+  const hushDecoder = new TextDecoder();
+  function hushed(chunk) {              // true: keep this off the terminal
+    if (hush === null) return false;
+    hush = (hush + (typeof chunk === 'string' ? chunk : hushDecoder.decode(chunk.slice(), { stream: true }))).slice(-20000);
+    const m = lotStarted.exec(hush); if (!m) return true;
+    const rest = hush.slice(m.index + m[0].length); hush = null; if (rest) term.write(rest); return true;
+  }
+  // The welcome text in disk images built before 2027 is wrong about the network. A new image
+  // would part people from the disks they saved on top of it, so the line is put right here.
+  let welcomed = false;
+  function welcome(chunk) {
+    if (welcomed || !(chunk instanceof Uint8Array)) return chunk;
+    const s = new TextDecoder().decode(chunk.slice()), old = 'Everything runs in this tab. Nothing is sent to a server.'; if (!s.includes(old)) return chunk;
+    welcomed = true; return s.replace(old, 'Your programs run in this tab; internet traffic goes through the LinuxOnTab relay.');
+  }
+  window.__lotUnhush = () => { if (hush) term.write(hush); hush = null; };
   // Pipe: guest console output → xterm.
   let outputController;
   const outputStream = new WritableStream({
@@ -3772,20 +3792,36 @@ async function doBoat() {
       }
       if (window.__lotBootCmds && window.__lotBootCmds.length) lotWatchPrompt(chunk);
       if (lotState.state !== 'running' || lotState.ports) lotWatchState(chunk);
-      term.write(chunk);
+      if (!hushed(chunk)) term.write(welcome(chunk));
     },
   });
 
   // A container's start script reports on the terminal; the managers show it.
-  const lotStateDecoder = new TextDecoder();
+  const lotStateDecoder = new TextDecoder(); let lotStuck = 0, lotSilent = 0, lotRan = false;
+  // The line that best says what went wrong: the last one that sounds like it, else the last one.
+  function lotLastError(s) {
+    const lines = s.replace(/\x1b\[[\d;?]*[A-Za-z]/g, '').split(/[\r\n]+/).map((l) => l.trim()).filter((l) => l && !l.startsWith('[container]') && !/^\S{0,40} ?#( |$)/.test(l));
+    return (lines.filter((l) => /out of memory|\berror|fatal|cannot|can't|could not|unable|failed|denied|not found|killed/i.test(l)).pop() || lines.pop() || '').slice(0, 240);
+  }
   function lotWatchState(chunk) {
     lotStateTail = (lotStateTail + ((chunk instanceof Uint8Array) ? lotStateDecoder.decode(chunk.slice(), { stream: true }) : String(chunk))).slice(-4000);
     let m;
     while ((m = /\[container\] \S+ (?:(is ready on|is running)|(?:stopped|exited) with code (\d+))[^\n]*\n/.exec(lotStateTail))) {
+      const why = m[1] || m[2] === '0' ? '' : lotLastError(lotStateTail.slice(0, m.index));
       lotStateTail = lotStateTail.slice(m.index + m[0].length);
-      lotState = { ...lotState, ...(m[1] ? { state: 'running' } : { state: 'exited', code: +m[2] }) };
+      lotState = { ...lotState, error: undefined, ...(m[1] ? { state: 'running', why: undefined } : { state: 'exited', code: +m[2], why: why || undefined }) };
+      if (m[1] && window.__lotFindWeb) window.__lotFindWeb(lotState.ports || []);
     }
     if (lotState.state === 'starting' && lotState.interactive && lotStarted.test(lotStateTail)) lotState = { ...lotState, state: 'running' };
+    // The start script must say how it went. If the shell's prompt is back without that,
+    // the script could not run (no memory, usually). And it must not be silent for ever.
+    clearTimeout(lotStuck); clearTimeout(lotSilent);
+    if (lotState.state !== 'starting' || lotState.interactive) return;
+    const at = lotStarted.exec(lotStateTail), after = at ? lotStateTail.slice(at.index + at[0].length) : lotRan ? lotStateTail : '';
+    if (at) lotRan = true;
+    const failed = (error) => { if (lotState.state === 'starting') { lotState = { ...lotState, state: 'failed', error }; window.__lotUnhush(); } };
+    if (lotRan && /(^|[\r\n])(\x1b\[[\d;?]*[A-Za-z])*[^\r\n]{0,40}# (\x1b\[[\d;?]*[A-Za-z])*$/.test(after)) lotStuck = setTimeout(() => failed(lotLastError(after) || 'its start script ended early'), 2500);
+    lotSilent = setTimeout(() => failed(lotLastError(after) || 'nothing happened for 5 minutes'), 300000);
   }
 
   // ?cmd= runner: the shell's first prompt ("/ # ") is the boot-done signal.
@@ -4269,7 +4305,7 @@ async function doBoat() {
     }
     window.__lotBaseSha = man.sha256;   // committed overlays bind to this
     if (window.__lotBeacon) window.__lotBeacon('lean-ready', { mb: +(data.length / 1048576).toFixed(1) });
-    term.write(`\r\n\x1b[32m[boot] lean rootfs: ${(data.length / 1048576).toFixed(1)} MB downloaded → ${(man.size / 1048576) | 0} MiB disk\x1b[0m\r\n`);
+    if (!lotParamsHas('docker')) term.write(`\r\n\x1b[32m[boot] lean rootfs: ${(data.length / 1048576).toFixed(1)} MB downloaded → ${(man.size / 1048576) | 0} MiB disk\x1b[0m\r\n`);
     // Committed overlay image (?image=@name): replay the stored dirty blocks
     // over the base. baseSha must match — an overlay from an older base would
     // splice inconsistent filesystem state.
@@ -4523,7 +4559,7 @@ async function doBoat() {
     const mgmt = new BroadcastChannel('lot-mgmt');
     const hbId = Math.random().toString(36).slice(2);
     const bootT = Date.now();
-    document.title = lotName + ' · LinuxOnTab';
+    document.title = (lotParams.get('name') ? lotName + ' · ' : '') + 'LinuxOnTab 2.0';
     const hb = () => {
       try {
         mgmt.postMessage({ type: 'hb', id: hbId, name: lotName, ip: lotGuestIp,
@@ -4531,6 +4567,7 @@ async function doBoat() {
       } catch (_) {}
     };
     setInterval(hb, 3000); hb();
+    let told = ''; setInterval(() => { const now = [lotState.state, lotState.code, (lotState.web || []).length].join(); if (now !== told) { told = now; hb(); } }, 250);   // news at once
     window.addEventListener('beforeunload', () => {
       try { mgmt.postMessage({ type: 'bye', id: hbId, name: lotName }); } catch (_) {}
     });
@@ -4653,6 +4690,8 @@ async function doBoat() {
   }
   console.log('[WASM Boot] booting Linux 7.1 with WispSlirp networking (WISP + virtio-net)…');
   try {
+    // For podsontab.html, before it removes this frame: end all workers and let go of the memories.
+    window.__lotClose = async () => { const m = machine; machine = null; booted = false; consoleInputWriter = null; if (m) { m.close(); await m.closed.catch(() => {}); } };
     // Plugin order = virtio device order: the rootfs must stay /dev/vda.
     machine = await bootMachine({ cpus: 1, args: lotArgs, initcpio, memoryMiB: lotMemMiB,
                                   commonMemory: !!(dockerRef || xDiskDev),   // only x86 programs use it
@@ -4660,7 +4699,7 @@ async function doBoat() {
                                             ...(xDiskDev ? [xDiskDev] : []), ...dockerDevs] });
   } catch (err) {
     hideDlProgress();
-    setStatus('boot failed', 'err');
+    setStatus('boot failed', 'err'); window.__lotUnhush(); if (dockerRef) lotState = { ...lotState, state: 'failed', error: 'Linux did not start: ' + err.message };
     term.write('\r\n\x1b[31m[wasm-shell] boot failed: ' + err.message + '\x1b[0m\r\n');
     $('boot').disabled = false;
     return;
@@ -4669,7 +4708,7 @@ async function doBoat() {
   machine.closed.then(() => {
     if (booted) { setStatus('stopped', 'hint'); term.write('\r\n\x1b[33m[wasm-shell] machine stopped\x1b[0m\r\n'); }
   }, (err) => {
-    setStatus('error', 'err');
+    setStatus('error', 'err'); window.__lotUnhush(); if (dockerRef) lotState = { ...lotState, state: 'failed', error: 'its Linux crashed: ' + (err && err.message || err) };
     term.write('\r\n\x1b[31m[wasm-shell] kernel error: ' + (err && err.message || err) + '\x1b[0m\r\n');
     $('boot').disabled = false;
   });
@@ -4691,7 +4730,7 @@ async function doBoat() {
           appendBrowserOutput(text);
           continue;
         }
-        term.write(value);
+        if (!hushed(value)) term.write(value);
       }
     } catch (_) {}
   })();
@@ -7284,16 +7323,32 @@ $('wv-reload').onclick = () => {
     const btn = document.createElement('button');
     btn.id = 'kiosk-menu'; btn.textContent = '≡'; btn.title = 'show / hide the menu';
     btn.onclick = () => document.body.classList.toggle('kiosk');
-    document.body.appendChild(btn);
+    if (!qs.has('noweb')) document.body.appendChild(btn);   // podsontab.html has its own controls
   }
   // podsontab.html switches its frames between the terminal and the web view.
   let shownPort = 0;
-  window.__lotRerun = () => { lotState = { ...lotState, state: 'starting' }; lotStateTail = ''; guestSend('/run/lot/start'); };
+  window.__lotRerun = () => { lotState = { ...lotState, state: 'starting', why: undefined, error: undefined }; lotStateTail = ''; guestSend('/run/lot/start'); };
   window.__lotShow = (what, port) => {
     const web = what === 'web' && port > 0;
     $('web-view').hidden = !web; $('term').hidden = web;
     if (web && port !== shownPort) { shownPort = port; $('wv-port').value = String(port); wvOpen(); }
     if (!web) { try { term.focus(); } catch (_) {} }
+  };
+  // Which ports speak HTTP? Ask each one for its page. Databases and the like are not asked:
+  // they would log an error, and MariaDB locks out a client that talks nonsense.
+  const NOT_WEB = new Set([21, 22, 25, 53, 110, 143, 465, 587, 993, 995, 1433, 1521, 1883, 2181, 3306, 33060, 4222, 5432, 5671, 5672, 6379, 6432, 7687, 9042, 9092, 11211, 26379, 27017]);
+  let webRun = 0;
+  window.__lotFindWeb = async (ports) => {
+    const me = ++webRun, left = new Set(ports.filter((p) => !NOT_WEB.has(p))); lotState = { ...lotState, web: [] };
+    for (let i = 0; left.size && i < 60 && me === webRun && lotState.state === 'running'; i++) {
+      for (const port of [...left]) {
+        try {
+          const r = await Promise.race([window.guestWeb.enqueue({ type: 'guest-proxy', port, method: 'GET', path: '/', mode: 'navigate', headers: {}, prefix: '' }), new Promise((_, no) => setTimeout(no, 20000))]);
+          if (r && r.status && !r.lotError && me === webRun) { left.delete(port); lotState = { ...lotState, web: [...(lotState.web || []), port] }; }
+        } catch (_) {}
+      }
+      await new Promise((r) => setTimeout(r, i < 20 ? 2000 : 15000));
+    }
   };
   window.__lotWebOn = async (webPort) => {
       term.write('\r\n\x1b[36m[wasm-shell] waiting for a web server on guest :' + webPort + ' …\x1b[0m\r\n');
