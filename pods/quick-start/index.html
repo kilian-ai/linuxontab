@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PodsOnTab quick start: nginx, Ubuntu, Postgres and WordPress in a tab</title>
+<meta name="description" content="Five short examples with a screenshot for every step: a web server, Python, Ubuntu, a Postgres database and a WordPress site, all in a browser tab.">
+<meta name="theme-color" content="#0b0d10">
+<link rel="canonical" href="https://linuxontab.com/pods/quick-start/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="LinuxOnTab">
+<meta property="og:title" content="PodsOnTab quick start: nginx, Ubuntu, Postgres and WordPress in a tab">
+<meta property="og:description" content="Five short examples with a screenshot for every step: a web server, Python, Ubuntu, a Postgres database and a WordPress site, all in a browser tab.">
+<meta property="og:url" content="https://linuxontab.com/pods/quick-start/">
+<meta property="og:image" content="https://linuxontab.com/pods/img/containers-list.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230b0d10'/%3E%3Ctext x='8' y='42' font-family='ui-monospace,Menlo,monospace' font-size='28' fill='%234ade80'%3E_%24%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header class="site">
+  <a class="brand" href="../../"><span>_$</span> LinuxOnTab</a>
+  <nav aria-label="PodsOnTab"><a href="../">Overview</a><a href="../quick-start/" aria-current="page">Quick start</a><a href="../manual/">Manual</a><a href="https://next.linuxontab.com/podsontab.html" data-app>Open PodsOnTab</a></nav>
+</header>
+<main>
+<h1>Quick start</h1>
+<p class="lead">Five examples, from a web server to a WordPress site. We did every step ourselves and took the pictures on the way, so your screen should look the same.</p>
+<div class="row"><a class="cta" href="https://next.linuxontab.com/podsontab.html" data-app>Open PodsOnTab</a></div>
+<nav class="toc" aria-label="Examples"><ol>
+<li><a href="#nginx">A web server you can edit</a></li><li><a href="#python">Two containers that talk</a></li><li><a href="#ubuntu">Ubuntu with apt</a></li><li><a href="#postgres">A database that keeps its data</a></li><li><a href="#wordpress">WordPress from a Compose file</a></li></ol></nav>
+<p class="small">Use Chrome, Edge or another Chromium browser on a computer, and keep the tab open: closing it stops the containers.</p>
+
+<h2 id="nginx">1. A web server you can edit</h2>
+<ol class="steps">
+<li><p>Open PodsOnTab and press <strong>Run nginx:alpine</strong>.</p><figure><a href="../img/start.jpg"><img src="../img/start.jpg" width="1280" height="811" alt="PodsOnTab with no containers and three suggested images"></a></figure></li>
+<li><p>The form is filled in. Press <strong>Run</strong>.</p><figure><a href="../img/run-dialog.jpg"><img src="../img/run-dialog.jpg" width="1280" height="811" alt="The Run an image form with nginx:alpine" loading="lazy"></a></figure></li>
+<li><p>After about 20 seconds the dot turns green and the log shows nginx starting. The line about <code>io_setup</code> is harmless.</p><figure><a href="../img/nginx-logs.jpg"><img src="../img/nginx-logs.jpg" width="1280" height="811" alt="nginx running, with its log" loading="lazy"></a></figure></li>
+<li><p>Open <strong>Web page</strong>. This is nginx, answering from inside your tab.</p><figure><a href="../img/nginx-web.jpg"><img src="../img/nginx-web.jpg" width="1280" height="811" alt="The Welcome to nginx page" loading="lazy"></a></figure></li>
+<li><p>Now change it. Open <strong>Files</strong> and go to <code>usr</code>, <code>share</code>, <code>nginx</code>, <code>html</code>.</p><figure><a href="../img/nginx-files.jpg"><img src="../img/nginx-files.jpg" width="1280" height="811" alt="The Files tab in /usr/share/nginx/html" loading="lazy"></a></figure></li>
+<li><p>Click <code>index.html</code>, replace the text with this, and press <strong>Save</strong>.</p><div class="copy"><pre><code>&lt;h1&gt;Hello from my browser tab&lt;/h1&gt;
+&lt;p&gt;This page is served by a real nginx, running right here.&lt;/p&gt;</code></pre></div><figure><a href="../img/nginx-edit.jpg"><img src="../img/nginx-edit.jpg" width="1280" height="811" alt="Editing index.html" loading="lazy"></a></figure></li>
+<li><p>Go back to <strong>Web page</strong> and press <strong>Reload page</strong>.</p><figure><a href="../img/nginx-edited.jpg"><img src="../img/nginx-edited.jpg" width="1280" height="811" alt="The edited page" loading="lazy"></a></figure></li>
+</ol>
+
+<h2 id="python">2. Two containers that talk</h2>
+<p>Leave nginx running. Containers find each other by name.</p>
+<ol class="steps">
+<li><p>Press <strong>← Containers</strong>, then <strong>Run an image</strong>. Choose <code>python:3-alpine</code> and press <strong>Run</strong>.</p></li>
+<li><p>At the <code>&gt;&gt;&gt;</code> prompt, paste this line and press Enter. Python fetches the page you just edited.</p><div class="copy"><pre><code>import urllib.request as u; print(u.urlopen(&#x27;http://nginx&#x27;).read().decode())</code></pre></div><figure><a href="../img/python-nginx.jpg"><img src="../img/python-nginx.jpg" width="1280" height="811" alt="Python prints the page served by the nginx container" loading="lazy"></a></figure></li>
+</ol>
+
+<h2 id="ubuntu">3. Ubuntu with apt</h2>
+<ol class="steps">
+<li><p>Run the <code>ubuntu</code> image the same way. You get a root shell.</p></li>
+<li><p>Install something from the normal Ubuntu servers:</p><div class="copy"><pre><code>clear; apt update &amp;&amp; apt install -y cowsay &amp;&amp; clear &amp;&amp; /usr/games/cowsay hello</code></pre></div><figure><a href="../img/ubuntu-apt.jpg"><img src="../img/ubuntu-apt.jpg" width="1280" height="811" alt="apt downloading package lists" loading="lazy"></a></figure></li>
+<li><p>After about a minute, the cow says hello.</p><figure><a href="../img/ubuntu-cow.jpg"><img src="../img/ubuntu-cow.jpg" width="1280" height="811" alt="The cowsay cow" loading="lazy"></a></figure></li>
+</ol>
+
+<h2 id="postgres">4. A database that keeps its data</h2>
+<ol class="steps">
+<li><p>Press <strong>Run an image</strong> and choose <code>postgres:17-alpine</code>. The password and a volume named <code>pgdata</code> are filled in. Press <strong>Run</strong> and wait for the green dot, about half a minute.</p><figure><a href="../img/postgres-dialog.jpg"><img src="../img/postgres-dialog.jpg" width="1280" height="811" alt="The form for Postgres with its password and volume" loading="lazy"></a></figure></li>
+<li><p>Open <strong>Shell</strong> and start the database client:</p><div class="copy"><pre><code>psql -U postgres</code></pre></div></li>
+<li><p>Make a table with 100,000 rows and look at it:</p><div class="copy"><pre><code>create table big as select g as id, md5(g::text) as hash from generate_series(1,100000) g;
+select * from big limit 5;</code></pre></div><figure><a href="../img/postgres-table.jpg"><img src="../img/postgres-table.jpg" width="1280" height="811" alt="psql after creating 100,000 rows" loading="lazy"></a></figure></li>
+<li><p>Press <strong>Stop</strong>, then <strong>Start</strong>. You can even reload the whole browser tab first. Open <strong>Shell</strong> and <code>psql -U postgres</code> again, and count:</p><div class="copy"><pre><code>select count(*) from big;</code></pre></div><figure><a href="../img/postgres-count.jpg"><img src="../img/postgres-count.jpg" width="1280" height="811" alt="All 100,000 rows are still there" loading="lazy"></a><figcaption>The rows are still there, because they are in the volume.</figcaption></figure></li>
+</ol>
+
+<h2 id="wordpress">5. WordPress from a Compose file</h2>
+<ol class="steps">
+<li><p>Go to <strong>Compose</strong> and press <strong>New project</strong>. Name it <code>blog</code> and paste this file:</p><div class="copy"><pre><code>services:
+  db:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wp
+      MARIADB_PASSWORD: wp
+    volumes:
+      - db:/var/lib/mysql
+  web:
+    image: wordpress:latest
+    depends_on: [db]
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - site:/var/www/html
+    ports:
+      - &quot;8080:80&quot;
+volumes:
+  db:
+  site:</code></pre></div><figure><a href="../img/compose-new.jpg"><img src="../img/compose-new.jpg" width="1280" height="811" alt="The new project with the Compose file pasted" loading="lazy"></a><figcaption>On the right you see what will start, and in which order.</figcaption></figure></li>
+<li><p>Press <strong>Save and start</strong>. The first start downloads about 400 MB and takes around two minutes. Later ones take about 40 seconds.</p><figure><a href="../img/containers-list.jpg"><img src="../img/containers-list.jpg" width="1280" height="811" alt="The project starting, WordPress at 63 percent of its download" loading="lazy"></a></figure></li>
+<li><p>When <code>blog-web</code> is running, click its name and open <strong>Web page</strong>. Choose a language and press <strong>Continue</strong>.</p><figure><a href="../img/wp-language.jpg"><img src="../img/wp-language.jpg" width="1280" height="811" alt="WordPress asks for a language" loading="lazy"></a></figure></li>
+<li><p>Give the site a title, a user name and an email address, and note the password. Press <strong>Install WordPress</strong>.</p><figure><a href="../img/wp-setup.jpg"><img src="../img/wp-setup.jpg" width="1280" height="811" alt="The WordPress setup form" loading="lazy"></a></figure></li>
+<li><p>Log in.</p><figure><a href="../img/wp-login.jpg"><img src="../img/wp-login.jpg" width="1280" height="811" alt="The WordPress login page" loading="lazy"></a></figure><figure><a href="../img/wp-dashboard.jpg"><img src="../img/wp-dashboard.jpg" width="1280" height="811" alt="The WordPress dashboard" loading="lazy"></a></figure></li>
+<li><p>Choose <strong>New</strong>, then <strong>Post</strong> at the top, and write something.</p><figure><a href="../img/wp-editor.jpg"><img src="../img/wp-editor.jpg" width="1280" height="811" alt="Writing a post in the block editor" loading="lazy"></a></figure></li>
+<li><p>Press <strong>Publish</strong>, then <strong>Publish</strong> again.</p><figure><a href="../img/wp-published.jpg"><img src="../img/wp-published.jpg" width="1280" height="811" alt="WordPress says the post is live" loading="lazy"></a></figure></li>
+<li><p>To see whether it lasts, go to <strong>Compose</strong>, press <strong>Stop</strong>, then <strong>Start</strong>.</p><figure><a href="../img/compose-list.jpg"><img src="../img/compose-list.jpg" width="1280" height="811" alt="The Compose page with the blog project" loading="lazy"></a></figure></li>
+<li><p>Open <code>blog-web</code> and its <strong>Web page</strong> again. Your post is there.</p><figure><a href="../img/wp-after-restart.jpg"><img src="../img/wp-after-restart.jpg" width="1280" height="811" alt="The site after the restart, with the post" loading="lazy"></a></figure></li>
+</ol>
+<p>Profile pictures show as broken images, because they come from another website, which the page cannot load.</p>
+
+<h2>Next</h2>
+<p>The <a href="../manual/">manual</a> explains every screen, which Compose settings work, and what the limits are.</p>
+</main>
+<footer class="site">PodsOnTab and LinuxOnTab are not affiliated with Docker, Inc. Docker is a trademark of Docker, Inc. · <a href="https://github.com/kilian-ai/linuxontab">Source on GitHub</a></footer>
+<script src="../site.js"></script>
+</body>
+</html>

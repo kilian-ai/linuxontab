@@ -1,68 +1,10 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DockerOnTab: run Docker images in a browser tab</title>
-<meta name="description" content="Run ordinary Docker images and Compose projects in a browser tab. No Docker, no install, no server: each container gets its own Linux, running on your computer.">
-<meta name="theme-color" content="#0b0d10">
-<link rel="canonical" href="https://linuxontab.com/docker/">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="LinuxOnTab">
-<meta property="og:title" content="DockerOnTab: run Docker images in a browser tab">
-<meta property="og:description" content="Run ordinary Docker images and Compose projects in a browser tab. No Docker, no install, no server: each container gets its own Linux, running on your computer.">
-<meta property="og:url" content="https://linuxontab.com/docker/">
-<meta property="og:image" content="https://linuxontab.com/docker/img/containers-list.jpg">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230b0d10'/%3E%3Ctext x='8' y='42' font-family='ui-monospace,Menlo,monospace' font-size='28' fill='%234ade80'%3E_%24%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css">
-</head>
-<body>
-<header class="site">
-  <a class="brand" href="./../"><span>_$</span> LinuxOnTab</a>
-  <nav aria-label="DockerOnTab"><a href="./" aria-current="page">Overview</a><a href="./quick-start/">Quick start</a><a href="./manual/">Manual</a><a href="https://next.linuxontab.com/dockerontab.html" data-app>Open DockerOnTab</a></nav>
-</header>
-<main>
-<h1>Run Docker images in a browser tab</h1>
-<p class="lead">DockerOnTab starts ordinary images from Docker Hub, with logs, a shell, files, volumes and Compose. There is no Docker to install and no server running your containers: they run on your computer, inside the page.</p>
-<div class="row"><a class="cta" href="https://next.linuxontab.com/dockerontab.html" data-app>Open DockerOnTab</a><a class="cta alt" href="quick-start/">Quick start</a></div>
-<figure><a href="./img/containers-list.jpg"><img src="./img/containers-list.jpg" width="1280" height="811" alt="The container list with nginx, Python, Ubuntu, Postgres, MariaDB and WordPress"></a><figcaption>Six containers in one tab. WordPress is still downloading its image.</figcaption></figure>
-
-<h2>What you can do with it</h2>
-<div class="cards">
-<div class="card"><h3>Run images as they are</h3><p>Type a name like <code>nginx:alpine</code> or <code>ubuntu</code>. The image comes straight from the registry and is not converted or rebuilt.</p></div>
-<div class="card"><h3>Use Compose files</h3><p>Paste a <code>compose.yaml</code>. Services start in order and find each other by name. You see what will not work before you start.</p></div>
-<div class="card"><h3>Keep your data</h3><p>Volumes stay in your browser, so a database still has its tables after a restart or a closed tab.</p></div>
-<div class="card"><h3>See the web page</h3><p>If a container serves a site, it opens in a tab beside its logs, shell and files.</p></div>
-</div>
-<figure><a href="./img/wp-post.jpg"><img src="./img/wp-post.jpg" width="1280" height="811" alt="A published WordPress post shown inside DockerOnTab" loading="lazy"></a><figcaption>WordPress with MariaDB, started from a Compose file. The <a href="quick-start/#wordpress">quick start</a> shows every step.</figcaption></figure>
-
-<h2>How it works</h2>
-<p>On a server, all containers share one Linux. Here each container gets a small Linux of its own, which makes the isolation simple: two containers have nothing in common but a network.</p>
-<ol>
-<li><strong>The Linux is real.</strong> It is the Linux 7.1 kernel, compiled to WebAssembly so that a browser can run it.</li>
-<li><strong>A processor made of software.</strong> Docker images contain programs for Intel and AMD processors. Our emulator, kx86, translates them to WebAssembly while they run.</li>
-<li><strong>Images are checked.</strong> The page downloads each layer, compares it with its checksum and keeps the finished image in your browser.</li>
-<li><strong>One network.</strong> Containers in the page reach each other by name. Connections to the internet go through the LinuxOnTab relay, because browsers cannot open them directly.</li>
-</ol>
-
-<h2>How it compares with Docker</h2>
-<div class="scroll"><table>
-<thead><tr><th></th><th>DockerOnTab</th><th>Docker on your computer</th></tr></thead>
-<tbody>
-<tr><td>Install</td><td>Nothing, just a browser</td><td>Docker Desktop or Docker Engine</td></tr>
-<tr><td>Speed</td><td>Slower, because the processor is emulated. Good for trying, learning and small apps</td><td>Full speed</td></tr>
-<tr><td>When you close it</td><td>Containers stop, volumes stay</td><td>Containers can keep running</td></tr>
-<tr><td>Building images</td><td>Not yet</td><td>Yes</td></tr>
-<tr><td>Private images</td><td>Not yet</td><td>Yes</td></tr>
-</tbody></table></div>
-<p>Use it to try an image, teach, show a demo, or work on a computer where you cannot install anything. For production, use Docker.</p>
-
-<h2>What has been tested</h2>
-<p>nginx, Redis, Postgres, MariaDB, WordPress, Python, Node, Ubuntu, Alpine and BusyBox run. MySQL does not start yet, because it needs newer processor features than kx86 has. We have tested in Chromium browsers only, not in Safari or Firefox.</p>
-<div class="row"><a class="cta" href="quick-start/">Try it step by step</a><a class="cta alt" href="manual/">Read the manual</a></div>
-</main>
-<footer class="site">LinuxOnTab is not affiliated with Docker, Inc. Docker is a trademark of Docker, Inc. · <a href="https://github.com/kilian-ai/linuxontab">Source on GitHub</a></footer>
-<script src="./site.js"></script>
-</body>
+<title>PodsOnTab: this page has moved</title>
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://linuxontab.com/pods/">
+<script>location.replace('/pods/' + location.search + location.hash);</script>
+<noscript><meta http-equiv="refresh" content="0; url=/pods/"></noscript>
+<p>This page has moved to <a href="/pods/">linuxontab.com/pods/</a>.</p>
 </html>
