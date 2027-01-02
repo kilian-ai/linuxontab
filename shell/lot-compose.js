@@ -1,4 +1,4 @@
-// Compose files for DockerOnTab: a YAML reader for what Compose files use, and
+// Compose files for PodsOnTab: a YAML reader for what Compose files use, and
 // the translation of services into containers. Nothing is dropped silently: what
 // cannot work is an error, what is left out is a warning shown before starting.
 //

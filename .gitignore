@@ -14,5 +14,5 @@ kernels/linux
 shell/linux-dist/rootfs.ext4
 kernels/linux-7.1
 
-# Data of the local mock cloud (services/dockerontab-cloud)
+# Data of the local mock cloud (services/podsontab-cloud)
 .mock-cloud/

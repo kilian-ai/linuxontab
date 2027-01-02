@@ -18,7 +18,7 @@ PUB="$HERE/public"
 # fresh clone of the branch got a worker.js that called a function the
 # committed file never defined (init died in switch_entry, a74368e) while
 # the deployed site worked. Refuse unless explicitly overridden.
-LOCKED="shell/wasm.html shell/console.html shell/linux-dist/dist shell/linux-dist-7.1/dist shell/linux-dist-7.1/vmlinux.wasm shell/linux-dist/vmlinux.wasm shell/linux-dist/initramfs.cpio shell/linux-dist/rootfs-lean.data shell/linux-dist/rootfs-lean.manifest.json shell/linux-dist/lot-tls.wasm shell/lot-oci.js shell/lot-volume.js shell/lot-compose.js shell/dockerontab.html shell/linux-dist/kx86"
+LOCKED="shell/wasm.html shell/console.html shell/linux-dist/dist shell/linux-dist-7.1/dist shell/linux-dist-7.1/vmlinux.wasm shell/linux-dist/vmlinux.wasm shell/linux-dist/initramfs.cpio shell/linux-dist/rootfs-lean.data shell/linux-dist/rootfs-lean.manifest.json shell/linux-dist/lot-tls.wasm shell/lot-oci.js shell/lot-volume.js shell/lot-compose.js shell/podsontab.html shell/linux-dist/kx86"
 # shellcheck disable=SC2086
 DIRTY="$(git -C "$REPO" status --porcelain -- $LOCKED 2>/dev/null || true)"
 if [ -n "$DIRTY" ] && [ "${LOT_ALLOW_DIRTY:-}" != "1" ]; then
@@ -40,8 +40,8 @@ cp "$SRC/sw-guest-proxy.js"    "$PUB/sw-guest-proxy.js"
 cp "$SRC/xterm.js"             "$PUB/xterm.js"
 cp "$SRC/xterm.css"           "$PUB/xterm.css"
 cp "$SRC/xterm-addon-fit.js"  "$PUB/xterm-addon-fit.js"
-cp "$SRC/dockerontab.html"    "$PUB/dockerontab.html"    # Docker-Desktop-like app, containers in frames
-cp "$SRC/lot-compose.js"     "$PUB/lot-compose.js"       # Compose files for DockerOnTab
+cp "$SRC/podsontab.html"    "$PUB/podsontab.html"    # Docker-Desktop-like app, containers in frames
+cp "$SRC/lot-compose.js"     "$PUB/lot-compose.js"       # Compose files for PodsOnTab
 cp "$SRC/lot-volume.js"      "$PUB/lot-volume.js"        # container volumes kept in IndexedDB
 cp "$SRC/lot-oci.js"          "$PUB/lot-oci.js"          # container images (?docker=, console.html)
 cp "$SRC/wisp-transport.js"   "$PUB/wisp-transport.js"   # openWispTransport (loaded by wasm.html)
@@ -86,6 +86,7 @@ echo "runtime module stamp: $STAMP"
 
 # COOP/COEP + caching rules.
 cp "$HERE/_headers" "$PUB/_headers"
+cp "$HERE/_redirects" "$PUB/_redirects"    # old addresses of renamed pages
 
 # Guardrail: Cloudflare Pages rejects any single file over 25 MiB.
 BIG="$(find "$PUB" -type f -size +25M || true)"

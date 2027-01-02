@@ -912,7 +912,7 @@ class WispSlirp {
     let relayDeclinedV2 = false;
     try { relayDeclinedV2 = sessionStorage.getItem(noV2Key) === '1'; } catch (_) {}
     const offering = this.#wispOffer && !relayDeclinedV2;
-    // Signed in to the cloud, dockerontab.html keeps a ticket here, so that the
+    // Signed in to the cloud, podsontab.html keeps a ticket here, so that the
     // relay counts for the account. It is for that relay's address only.
     let ticket = '';
     try { const t = JSON.parse(sessionStorage.getItem('lot.relay')); if (t && t.url === this.#url && t.expires > Date.now() + 5000) ticket = '?ticket=' + t.ticket; } catch (_) {}
@@ -3592,7 +3592,7 @@ async function bootImageVersion(path) {
   } catch (_) { return null; }
 }
 
-// A browser gives one page about 4 GB of array memory, and dockerontab.html has
+// A browser gives one page about 4 GB of array memory, and podsontab.html has
 // every container in one page. So a container does not hold its mostly empty
 // disks as whole arrays: this one keeps only the 256 KiB pieces that were written.
 class SparseBytes {
@@ -4589,7 +4589,7 @@ async function doBoat() {
     try {
       const im = await lotImageDisk(dockerRef, slirp, { say, refresh: lotParams.has('pull'), onProgress: (done, total) => { lotState = { state: 'downloading', done, total }; } });
       lotState = { state: 'starting', ports: LotOci.ports(im.config, dockerOpts) };
-      // Files a Compose project puts into the container: text, or kept by dockerontab.html in the cache.
+      // Files a Compose project puts into the container: text, or kept by podsontab.html in the cache.
       for (const f of dockerOpts.files || []) {
         if (f.text !== undefined) f.data = new TextEncoder().encode(f.text);
         else { const r = await (await caches.open('lot-project-files-v1')).match(f.url); if (!r) throw new Error('a project file is gone: ' + f.to); f.data = new Uint8Array(await r.arrayBuffer()); }
@@ -7286,7 +7286,7 @@ $('wv-reload').onclick = () => {
     btn.onclick = () => document.body.classList.toggle('kiosk');
     document.body.appendChild(btn);
   }
-  // dockerontab.html switches its frames between the terminal and the web view.
+  // podsontab.html switches its frames between the terminal and the web view.
   let shownPort = 0;
   window.__lotRerun = () => { lotState = { ...lotState, state: 'starting' }; lotStateTail = ''; guestSend('/run/lot/start'); };
   window.__lotShow = (what, port) => {

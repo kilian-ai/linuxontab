@@ -1,0 +1,3 @@
+# The app's old name. Pages serves x.html at /x, so both forms can be bookmarked.
+/dockerontab.html /podsontab 302
+/dockerontab /podsontab 302

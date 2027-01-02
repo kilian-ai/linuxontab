@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PodsOnTab</title>
+<link rel="stylesheet" href="./xterm.css">
+<style>
+  :root { color-scheme:dark; --bg:#0f1318; --side:#0b0e12; --panel:#151b22; --line:#252e39; --fg:#dbe3ec; --dim:#8794a3; --acc:#4fc08d; --warn:#e0b050; --err:#e5737b; }
+  * { box-sizing:border-box; margin:0; }
+  [hidden] { display:none !important; }
+  body { background:var(--bg); color:var(--fg); font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; height:100vh; display:grid; grid-template-columns:190px minmax(0,1fr); overflow:hidden; }
+  nav { background:var(--side); border-right:1px solid var(--line); padding:18px 12px; display:flex; flex-direction:column; gap:4px; }
+  nav h1 { font-size:16px; font-weight:600; padding:0 10px 14px; }
+  nav button { text-align:left; background:none; border:0; padding:7px 10px; color:var(--dim); font-size:14px; }
+  nav button:hover { color:var(--fg); }
+  nav button.on { background:var(--panel); color:var(--fg); }
+  nav .foot { margin-top:auto; color:var(--dim); font-size:12px; padding:0 10px; }
+  nav a { color:var(--dim); }
+  main { display:flex; flex-direction:column; min-width:0; min-height:0; position:relative; }
+  section { padding:22px 26px; overflow:auto; flex:1; min-height:0; }
+  h2 { font-size:20px; font-weight:600; }
+  .head { display:flex; align-items:center; gap:12px; margin-bottom:16px; flex-wrap:wrap; }
+  .head .push { margin-left:auto; }
+  button { background:#1d2530; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 12px; font:inherit; font-size:13px; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+  button.go { background:var(--acc); border-color:var(--acc); color:#07130d; font-weight:600; }
+  button.bad:hover { border-color:var(--err); color:var(--err); }
+  button[disabled] { opacity:.45; cursor:default; }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; color:var(--dim); font-weight:500; font-size:12px; padding:6px 10px; border-bottom:1px solid var(--line); }
+  td { padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  td.acts { text-align:right; white-space:nowrap; }
+  td.acts button { margin-left:6px; }
+  .link { background:none; border:0; padding:0; color:var(--fg); font-weight:600; font-size:14px; }
+  .link:hover { color:var(--acc); }
+  .dim { color:var(--dim); } .mono { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12.5px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:8px; background:#56616e; }
+  .dot.running { background:var(--acc); } .dot.downloading, .dot.starting, .dot.waiting, .dot.stopping, .dot.moving { background:var(--warn); } .dot.failed, .dot.blocked { background:var(--err); }
+  .empty { border:1px dashed var(--line); border-radius:8px; padding:34px; text-align:center; color:var(--dim); }
+  .empty button { margin:12px 4px 0; }
+  #detail { padding:16px 26px 10px; flex:none; overflow:visible; }
+  .tabs { display:flex; gap:4px; }
+  .tabs button { border-color:transparent; background:none; color:var(--dim); }
+  .tabs button.on { background:var(--panel); color:var(--fg); border-color:var(--line); }
+  .tabs .push { margin-left:auto; } .tabs #d-reload { border-color:var(--line); color:var(--fg); } #d-web[hidden], #d-port[hidden] { display:none; }
+  #info { padding-top:6px; }
+  #info dl { display:grid; grid-template-columns:140px minmax(0,1fr); gap:8px 14px; }
+  #info dt { color:var(--dim); } #info dd { overflow-wrap:anywhere; white-space:pre-wrap; }
+  /* The containers live here. They are never moved or display:none'd: moving a frame restarts it, and the terminal needs its size. */
+  #stage { position:absolute; left:0; right:0; bottom:0; top:112px; visibility:hidden; }
+  #stage iframe { position:absolute; inset:0; width:100%; height:100%; border:0; background:#0b0d10; visibility:hidden; }
+  #stage iframe.on { visibility:visible; }
+  .pane { position:absolute; inset:0; visibility:hidden; background:#0b0d10; }
+  .pane.on { visibility:visible; }
+  .pane .bar { display:flex; gap:8px; align-items:center; padding:8px 26px; height:46px; border-bottom:1px solid var(--line); }
+  .pane .bar .push { margin-left:auto; }
+  .pane .screen { position:absolute; left:10px; right:0; top:46px; bottom:0; }
+  .pane.files { background:var(--bg); display:flex; flex-direction:column; }
+  .pane.files .bar { flex:none; flex-wrap:wrap; height:auto; min-height:46px; }
+  .pane.files .body { flex:1; min-height:0; overflow:auto; padding:0 26px 20px; }
+  .pane.files.drop .body { outline:2px dashed var(--acc); outline-offset:-6px; }
+  .pane.files textarea { width:100%; height:100%; background:#0b0d10; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:10px; font:12.5px/1.5 ui-monospace, Menlo, monospace; resize:none; margin-top:12px; }
+  .crumbs button { background:none; border:0; padding:2px 3px; font-family:ui-monospace, Menlo, monospace; }
+  dialog { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:10px; padding:22px; width:min(520px, 92vw); margin:auto; }
+  dialog::backdrop { background:#0009; }
+  dialog label { display:block; margin-top:12px; font-size:13px; color:var(--dim); }
+  dialog input, dialog textarea { width:100%; margin-top:4px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:13px ui-monospace, Menlo, monospace; }
+  dialog textarea { height:70px; resize:vertical; }
+  dialog .row { display:flex; gap:8px; justify-content:flex-end; margin-top:18px; }
+  .try { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; } .try button { font-size:12px; padding:3px 9px; }
+  .edit { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:26px; } .edit label { display:block; margin-bottom:12px; font-size:13px; color:var(--dim); }
+  .edit input:not([type=file]), .edit textarea { width:100%; margin-top:4px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:13px/1.5 ui-monospace, Menlo, monospace; }
+  #p-plan ul { margin:10px 0 0; padding-left:18px; } #p-plan li { margin:4px 0; } .warn { color:var(--warn); } .group td { color:var(--dim); background:#12181f; padding:6px 10px; font-size:12.5px; }
+  @media (max-width:900px) { .edit { grid-template-columns:1fr; } }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; } .seg button { border:0; border-radius:0; background:none; color:var(--dim); padding:4px 10px; white-space:nowrap; } .seg button.on { background:#26313d; color:var(--fg); } .seg button[disabled] { opacity:1; } .seg button[disabled]:not(.on) { opacity:.45; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:14px; margin-bottom:26px; } .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; } .card.on { border-color:var(--acc); } .card h3 { font-size:16px; } .card .price { font-size:22px; font-weight:600; margin:4px 0 8px; } .card ul { padding-left:17px; margin:0 0 14px; color:var(--dim); font-size:13px; }
+  .use { display:grid; grid-template-columns:170px minmax(80px, 1fr) 190px; gap:10px 16px; align-items:center; max-width:720px; margin-bottom:26px; } .use progress { width:100%; height:8px; accent-color:var(--acc); } .note { border:1px solid #57481f; background:#221d10; color:var(--warn); border-radius:8px; padding:9px 13px; margin-bottom:18px; font-size:13px; }
+  h3.sub { font-size:15px; margin-bottom:10px; } .money { width:90px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; } dialog select { width:100%; margin-top:4px; background:#0d1116; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:inherit; } #m-text li { margin:5px 0; } #m-text { padding-left:18px; margin-top:12px; font-size:13.5px; } #info pre { margin-top:18px; padding:12px; background:#0b0d10; border:1px solid var(--line); border-radius:6px; white-space:pre-wrap; font:12.5px/1.5 ui-monospace, Menlo, monospace; }
+  @media (max-width:700px) { .use { grid-template-columns:1fr; gap:3px; } .use progress { margin-bottom:10px; } }
+  .error { color:var(--err); font-size:13px; margin-top:10px; min-height:1.2em; }
+  @media (max-width:700px) { body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); height:100dvh; } nav { flex-direction:row; align-items:center; padding:8px; overflow-x:auto; } nav button { flex:none; padding:7px 8px; } nav h1 { padding:0 6px; font-size:14px; } section { padding:16px 14px; } #detail { padding:12px 14px 8px; } .tabs { overflow-x:auto; } .tabs button { flex:none; padding:5px 9px; } td, th { padding-left:5px; padding-right:5px; } td.acts { white-space:normal; } td.acts button { margin:2px 0 2px 4px; } td.mono, .link { overflow-wrap:anywhere; } .pane .bar { padding:8px 14px; } dialog { padding:16px; } dialog input, dialog textarea, dialog select, .edit input:not([type=file]), .edit textarea, .money, .pane.files textarea { font-size:16px; } nav .foot { display:none; } .wide { display:none; } }
+</style>
+</head>
+<body>
+<nav>
+  <h1>PodsOnTab</h1>
+  <button id="n-containers">Containers</button>
+  <button id="n-compose">Compose</button>
+  <button id="n-images">Images</button>
+  <button id="n-volumes">Volumes</button>
+  <button id="n-account" hidden>Plan and usage</button>
+  <div class="foot">Every container is a Linux in this tab. Closing the tab stops them all.<br><a href="./console.html">LinuxOnTab console</a></div>
+</nav>
+<main>
+  <section id="containers">
+    <div class="head"><h2>Containers</h2><span class="dim" id="count"></span><button class="go push" data-run>Run an image</button></div>
+    <div id="c-list"></div>
+  </section>
+  <section id="compose" hidden>
+    <div class="head"><h2>Compose projects</h2><button class="go push" id="p-new">New project</button></div>
+    <div id="p-list"></div>
+  </section>
+  <section id="project" hidden>
+    <div class="head"><button id="p-back">← Compose</button><h2 id="p-title"></h2><span class="push"></span><button id="p-save">Save</button><button class="go" id="p-up">Save and start</button></div>
+    <div class="edit">
+      <div>
+        <label>Name <input id="p-name" autocapitalize="off" spellcheck="false"></label>
+        <label>Compose file <textarea id="p-yaml" spellcheck="false" style="height:46vh" placeholder="Paste a compose.yaml here, or choose the folder it is in"></textarea></label>
+        <label>Variables (.env), one NAME=value per line <textarea id="p-env" spellcheck="false" style="height:80px"></textarea></label>
+      </div>
+      <div>
+        <div class="head"><button id="p-pick">Choose project folder</button><input id="p-dir" type="file" webkitdirectory hidden><span class="dim" id="p-files"></span></div>
+        <div class="dim" style="font-size:13px">Only needed if the file mounts files from its folder or reads an env_file. Nothing is uploaded; the files stay in this browser.</div>
+        <div id="p-plan" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+  <section id="images" hidden>
+    <div class="head"><h2>Images</h2><span class="dim" id="i-size"></span><button class="go push" data-run>Run an image</button></div>
+    <div id="i-list"></div>
+    <details id="hub" style="margin-top:26px;max-width:640px"><summary>Docker Hub account <span class="dim" id="hub-who"></span></summary>
+      <p class="dim" style="margin:10px 0">Only needed for your private images, or if Docker Hub says there were too many downloads. Make an access token in your Docker Hub settings; reading is enough. It stays in this tab until you close it, and we send it to Docker Hub only. Web pages of containers you open here could read it, so make it read-only.</p>
+      <form class="head" id="hub-form" autocomplete="off"><input class="money" style="width:170px" id="hub-user" placeholder="User name" aria-label="Docker Hub user name" required><input class="money" style="width:230px" id="hub-token" type="password" placeholder="Access token" aria-label="Docker Hub access token" autocomplete="off" required><button>Use it</button></form>
+      <button id="hub-out" hidden>Forget it</button></details>
+  </section>
+  <section id="volumes" hidden>
+    <div class="head"><h2>Volumes</h2><span class="dim" id="v-size"></span></div>
+    <div id="v-list"></div>
+  </section>
+  <section id="account" hidden></section>
+  <section id="detail" hidden>
+    <div class="head" style="margin-bottom:10px"><button id="back">← Containers</button><h2 id="d-name"></h2><span id="d-state" class="dim"></span><span class="push" id="d-acts"></span></div>
+    <div class="tabs"><button data-tab="term">Terminal</button><button data-tab="shell">Shell</button><button data-tab="files">Files</button><button data-tab="web">Web page</button><button data-tab="info">Details</button><span class="push" id="d-web" hidden><select id="d-port" aria-label="Port"></select> <button id="d-reload">Reload page</button></span></div>
+  </section>
+  <section id="info" hidden></section>
+  <div id="stage"></div>
+</main>
+
+<dialog id="run">
+  <form method="dialog">
+    <h2>Run an image</h2>
+    <label>Image <input id="r-ref" placeholder="redis:alpine" autocapitalize="off" spellcheck="false" list="r-known"></label><datalist id="r-known"></datalist>
+    <div class="try" id="r-try"></div>
+    <label>Name <input id="r-name" placeholder="chosen for you" autocapitalize="off" spellcheck="false"></label>
+    <label>Command <input id="r-cmd" placeholder="the image's own" autocapitalize="off" spellcheck="false"></label>
+    <label>Environment variables, one NAME=value per line <textarea id="r-env" spellcheck="false"></textarea></label>
+    <label>Volumes to keep data in, one name:/path per line <textarea id="r-vol" spellcheck="false" style="height:46px" placeholder="mydata:/data"></textarea></label>
+    <div class="error" id="r-err" role="alert"></div>
+    <div class="row"><button value="cancel" formnovalidate>Cancel</button><button class="go" id="r-go" value="run">Run</button></div>
+  </form>
+</dialog>
+
+<dialog id="move">
+  <form method="dialog">
+    <h2 id="m-title"></h2>
+    <ul id="m-text"></ul>
+    <label id="m-pick">Size of each container <select id="m-size"></select></label>
+    <div class="row"><button value="cancel">Cancel</button><button class="go" id="m-go" value="go"></button></div>
+  </form>
+</dialog>
+
+<script src="./lot-oci.js"></script>
+<script src="./lot-compose.js"></script>
+<script src="./lot-volume.js"></script>
+<script>if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) document.write('<script src="./lot-plans.js"><\/script><script src="./lot-cloud.js"><\/script>');        // in development only: not published</script>
+<script src="./xterm.js"></script>
+<script src="./xterm-addon-fit.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const MB = (b) => (b / 1048576).toFixed(0) + ' MB';
+const ago = (ms) => { const s = ms / 1000 | 0; return s < 90 ? s + ' s' : s < 5400 ? (s / 60 | 0) + ' min' : (s / 3600 | 0) + ' h ' + ((s % 3600) / 60 | 0) + ' min'; };
+
+// ── Containers ──────────────────────────────────────────────────────────────
+// What to run is kept in localStorage; a running one is a frame on #stage
+// whose page (wasm.html) reports its state in heartbeats.
+const KEY = 'lot.dot.containers';
+let list = []; try { list = JSON.parse(localStorage.getItem(KEY)) || []; } catch (_) {}
+const live = new Map();        // name → { frame, hb, since }
+const save = () => localStorage.setItem(KEY, JSON.stringify(list));
+const find = (name) => list.find((c) => c.name === name);
+const stateOf = (c) => { if (moving.has(c.name)) return { state: 'moving', text: moving.get(c.name) }; if (c.where === 'cloud') return waiting.get(c.name) || remoteState(c); const l = live.get(c.name); return !l ? waiting.get(c.name) || { state: 'stopped' } : l.stopping ? { ...(l.hb || {}), state: 'stopping' } : l.hb || { state: 'starting' }; };
+const moving = new Map();      // name → what is being done to take it to the cloud or back
+const isOn = (c) => (c.where === 'cloud' ? ['starting', 'running', 'stopping'].includes(remoteState(c).state) : live.has(c.name));
+const waiting = new Map();     // name → what a Compose service waits for before it starts
+
+new BroadcastChannel('lot-mgmt').onmessage = ({ data: m }) => {
+  if (!m || m.type !== 'hb') return;
+  const l = live.get(m.name);
+  if (!l) { others.set(m.ip, Date.now()); return; }
+  l.hb = m; again(l, find(m.name)); render();
+};
+const others = new Map();      // addresses used by containers in other tabs
+
+const volumesOf = (c) => [...new Set(((c.opts && c.opts.volumes) || []).map((v) => v.name))];
+// A volume belongs to one running container. One that has exited gives its volumes up.
+async function freeVolumes(c) {
+  for (const [n, l] of [...live]) {
+    const o = find(n), both = o && o !== c ? volumesOf(o).filter((v) => volumesOf(c).includes(v)) : []; if (!both.length) continue;
+    if (l.stopping) { await l.stopping; continue; }
+    if (stateOf(o).state !== 'exited') throw new Error('the volume ' + both[0] + ' is in use by ' + n);
+    await endProgram(l, 0); await l.frame.contentWindow.__lotVolumes.release(); l.released = true;
+  }
+}
+// Like docker stop: the image's stop signal, ten seconds, then the volumes are unmounted and stored.
+const SIGNALS = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGUSR1: 10, SIGUSR2: 12, SIGTERM: 15, SIGWINCH: 28 };
+const endProgram = (l, secs) => { const s = String(l.frame.contentWindow.__lotVolumes.stopSignal || ''); return fetchAll(l, 'stop ' + (SIGNALS[s.startsWith('SIG') ? s : 'SIG' + s] || +s || 15) + ' ' + secs, undefined, (secs + 15) * 1000); };
+async function start(c, { update } = {}) {
+  if (c.where === 'cloud') return startCloud(c); if (live.has(c.name)) return;
+  const away = list.find((o) => o !== c && o.where === 'cloud' && volumesOf(o).some((v) => volumesOf(c).includes(v)));
+  if (away) { waiting.set(c.name, { state: 'failed', error: 'its volume belongs to ' + away.name + ', which runs in the cloud' }); render(); return; }
+  if (volumesOf(c).length) { try { await freeVolumes(c); } catch (e) { waiting.set(c.name, { state: 'failed', error: e.message }); render(); return; } if (live.has(c.name) || !list.includes(c)) return; }
+  waiting.delete(c.name);
+  // Names of the others: everyone by container name, services of the same project also by service name.
+  const hosts = list.filter((x) => x !== c).map((x) => x.ip + ' ' + [x.name, ...(c.project && x.project === c.project ? x.names : [])].join(' '));
+  for (const [to, as] of c.links || []) { const x = list.find((y) => y.project === c.project && y.service === to); if (x) hosts.push(x.ip + ' ' + as); }
+  for (const [h, ip] of c.extra || []) hosts.push(ip + ' ' + h);
+  localStorage.setItem('lot.run.' + c.rc, JSON.stringify({ at: Date.now(), cmd: c.cmd, env: c.env, ...(c.opts || {}), hosts: hosts.join('\n') + '\n' }));
+  const q = new URLSearchParams({ autoboot: '', kiosk: '', noweb: '', docker: c.image, name: c.name, ip: c.ip, rc: c.rc });
+  if (update) q.set('pull', '');
+  try { const t = JSON.parse(sessionStorage.getItem('lot.relay')); if (cloud && t && t.url) q.set('wisp', t.url); } catch (_) {}        // the relay that the ticket is for
+  const frame = el('iframe', { src: 'wasm.html?' + q, title: 'container ' + c.name });
+  $('stage').append(frame);
+  live.set(c.name, { frame, hb: null, since: Date.now(), panes: {} });
+  render();
+}
+function stop(c) {
+  if (c.where === 'cloud') return stopCloud(c); const l = live.get(c.name); if (waiting.delete(c.name)) render(); if (!l) return Promise.resolve(); clearTimeout(l.timer); l.timer = 1; if (l.stopping) return l.stopping;
+  const w = l.frame.contentWindow, mine = w && w.__lotVolumes;
+  if (!volumesOf(c).length || !mine || l.released || !l.hb || !['running', 'exited'].includes(l.hb.state)) { end(c, l); return Promise.resolve(); }
+  l.stopping = endProgram(l, 10).catch((e) => console.warn('stop ' + c.name + ': ' + e.message)).then(() => Promise.race([mine.release(), new Promise((r) => setTimeout(r, 15000))])).catch(() => {}).then(() => end(c, l)); render(); return l.stopping;
+}
+function end(c, l) { if (live.get(c.name) !== l) return; l.frame.remove(); for (const p of Object.values(l.panes)) { p.end(); p.el.remove(); } live.delete(c.name); render(); }
+async function rerun(c) {
+  const l = live.get(c.name), w = l.frame.contentWindow;
+  if (l.released) { try { await freeVolumes(c); await w.__lotVolumes.acquire(); l.released = false; } catch (e) { alert('Cannot start ' + c.name + ': ' + e.message); return; } }
+  w.__lotRerun();
+}
+// restart: always | unless-stopped | on-failure, after 1 s, 2 s, 4 s ... up to a minute.
+function again(l, c) {
+  const s = l.hb; if (s.state === 'running') { if (!l.up) l.up = Date.now(); if (Date.now() - l.up > 30000) l.tries = 0; return; } if (s.state !== 'exited') return; l.up = 0;
+  if (l.timer || !c || !c.restart || c.restart === 'no' || (c.restart === 'on-failure' && !s.code)) return;
+  l.tries = (l.tries || 0) + 1; l.timer = setTimeout(() => { l.timer = 0; if (live.get(c.name) === l && l.hb.state === 'exited') { l.restarts = (l.restarts || 0) + 1; rerun(c); } }, Math.min(60000, 1000 * 2 ** (l.tries - 1)));
+}
+function askStop(c, what) {
+  return !isOn(c) || confirm(what + ' ' + c.name + '? ' + (volumesOf(c).length ? 'Files it wrote outside its volumes will be lost.' : 'Files it wrote will be lost.'));
+}
+async function remove(c) {
+  if (!askStop(c, 'Delete')) return;
+  try { await stop(c); } catch (e) { alert(e.message); return; } list = list.filter((x) => x !== c); localStorage.removeItem('lot.run.' + c.rc); save();
+  if (view.name === c.name) go('containers'); else render();
+}
+function freeIp() {
+  const used = new Set(list.map((x) => x.ip)); for (const [ip, t] of others) if (Date.now() - t < 15000) used.add(ip);
+  for (let n = 100; n < 255; n++) if (!used.has('192.168.86.' + n)) return '192.168.86.' + n;
+  throw new Error('Too many containers; delete some first.');
+}
+function create({ ref, name, cmd, env, vol }) {
+  const r = LotOci.parseRef(ref), argv = LotOci.splitArgs(cmd || '');
+  const vars = (env || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const bad = vars.find((l) => !/^[A-Za-z_][A-Za-z0-9_.-]*=/.test(l)); if (bad) throw new Error('Not a NAME=value line: ' + bad.split('=')[0]);
+  const volumes = (vol || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const m = /^([^:/]+):(\/[^:]+)$/.exec(l); if (!m || !LotVolume.good(m[1])) throw new Error('Not a name:/path line: ' + l); return { name: m[1], to: m[2] }; });
+  if (name && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(name)) throw new Error('A name may have letters, digits, - and _ only.');
+  if (name && find(name)) throw new Error('There is already a container called ' + name + '.');
+  const base = r.repo.split('/').pop().replace(/[^a-z0-9-]/g, '-').slice(0, 26);
+  for (let n = 1; !name; n++) { const t = n > 1 ? base + '-' + n : base; if (!find(t)) name = t; }
+  const c = { name, image: r.name, cmd: argv, env: vars, ip: freeIp(), rc: Math.random().toString(36).slice(2, 12), created: Date.now() };
+  if (volumes.length) c.opts = { volumes };
+  list.push(c); save(); start(c); return c;
+}
+
+// ── Compose projects ────────────────────────────────────────────────────────
+// A project is its text; its containers are made anew from it at each start.
+const PKEY = 'lot.dot.projects', FILES = 'lot-project-files-v1';
+let projects = []; try { projects = JSON.parse(localStorage.getItem(PKEY)) || []; } catch (_) {}
+const saveProjects = () => localStorage.setItem(PKEY, JSON.stringify(projects));
+const project = (name) => projects.find((p) => p.name === name), members = (p) => list.filter((c) => c.project === p.name);
+const fileUrl = (p, f) => './project-files/' + p.name + '/' + encodeURIComponent(f);
+const planOf = (p) => LotCompose.load(p.yaml, { name: p.name, env: LotCompose.parseEnv(p.env), files: new Map(Object.entries(p.files || {})) });
+async function dropContainers(p) { await Promise.all(members(p).map(stop)); for (const c of members(p)) { localStorage.removeItem('lot.run.' + c.rc); } list = list.filter((c) => c.project !== p.name); save(); }
+// Those that depend on others stop first.
+async function stopProject(p) {
+  p.run = 0; const all = members(p); for (const c of all) waiting.delete(c.name); const left = new Set(all.filter(isOn));
+  while (left.size) { const now = [...left].filter((c) => ![...left].some((x) => x !== c && (x.deps || []).some((d) => d.service === c.service))); await Promise.all((now.length ? now : [...left]).map((c) => { left.delete(c); return stop(c); })); }
+  render();
+}
+async function startProject(p) {
+  const plan = planOf(p); if (members(p).some(isOn) && !confirm('Start ' + p.name + ' again? Its containers are made new; files they wrote outside volumes will be lost.')) return false; await stopProject(p);
+  const old = new Map(members(p).map((c) => [c.service, c.ip])); await dropContainers(p);
+  for (const s of plan.services) {
+    const name = (p.name + '-' + s.service.replace(/[^A-Za-z0-9_-]/g, '-')).slice(0, 62); if (find(name)) throw new Error('There is already a container called ' + name + '.');
+    const ip = old.get(s.service); LotOci.parseRef(s.image);
+    list.push({ name, project: p.name, service: s.service, image: LotOci.parseRef(s.image).name, cmd: s.cmd, env: s.env, ip: ip && !list.some((c) => c.ip === ip) ? ip : freeIp(), rc: Math.random().toString(36).slice(2, 12), created: Date.now(), names: s.names, links: s.links, extra: s.extra, restart: s.restart, deps: s.deps, ...(p.where === 'cloud' ? { where: 'cloud', size: p.size } : {}),
+      opts: { ...(s.entrypoint ? { entrypoint: s.entrypoint } : {}), user: s.user, workdir: s.workdir, interactive: s.interactive, volumes: s.volumes, ports: s.ports, hostname: s.hostname, files: s.files.map((f) => (f.file ? { to: f.to, mode: f.mode, url: fileUrl(p, f.file) } : f)) } });
+  }
+  save(); const run = (p.run = Date.now()), all = members(p); for (const c of all) waiting.set(c.name, { state: 'waiting', on: '' }); go('containers');
+  for (const c of all) (async () => {
+    for (const d of c.deps) for (const x = all.find((y) => y.service === d.service); ; await new Promise((r) => setTimeout(r, 400))) {
+      if (p.run !== run || !waiting.has(c.name)) return; const s = stateOf(x), finish = d.when === 'service_completed_successfully';
+      if (finish ? s.state === 'exited' && !s.code : s.state === 'running' || (d.when === 'service_started' && s.state === 'exited')) break;
+      if (!d.required && ['failed', 'exited', 'blocked'].includes(s.state)) break;
+      if (['failed', 'blocked', 'stopped'].includes(s.state) || (s.state === 'exited' && (finish || (x.restart || 'no') === 'no'))) { waiting.set(c.name, { state: 'blocked', on: x.name }); render(); return; }
+      if (waiting.get(c.name).on !== x.name) { waiting.set(c.name, { state: 'waiting', on: x.name }); render(); }
+    }
+    if (p.run === run && waiting.has(c.name)) start(c);
+  })();
+  return true;
+}
+async function removeProject(p) {
+  if (!confirm('Delete the project ' + p.name + ' and its containers? Files they wrote will be lost, but its volumes are kept.')) return; await stopProject(p); await dropContainers(p); projects = projects.filter((x) => x !== p); saveProjects();
+  try { const c = await caches.open(FILES); for (const r of await c.keys()) if (new URL(r.url).pathname.includes('/project-files/' + p.name + '/')) await c.delete(r); } catch (_) {} render();
+}
+// The editor works on a copy until it is saved.
+let draft = null, picked = null;
+const SAMPLE = 'services:\n  web:\n    image: nginx:alpine\n    ports:\n      - "8080:80"\n  cache:\n    image: redis:alpine\n';
+function editProject(p) { draft = p ? { ...p, was: p.name } : { name: '', yaml: SAMPLE, env: '', files: {}, was: '' }; picked = null; $('p-name').value = draft.name; $('p-name').disabled = !!p; $('p-yaml').value = draft.yaml; $('p-env').value = draft.env; $('p-title').textContent = p ? p.name : 'New project'; go('project'); check(); }
+function check() {
+  draft.yaml = $('p-yaml').value; draft.env = $('p-env').value; if (!draft.was) draft.name = $('p-name').value.trim(); const n = Object.keys(draft.files || {}).length;
+  $('p-files').textContent = n ? n + ' files from the folder' : ''; let plan, err = '';
+  try { plan = planOf(draft); if (!draft.was && draft.name && !/^[a-z0-9][a-z0-9_-]{0,23}$/.test(draft.name)) throw new Error('A project name may have small letters, digits, - and _ only.'); if (!draft.was && project(draft.name || plan.name)) throw new Error('There is already a project called ' + (draft.name || plan.name) + '.'); } catch (e) { err = e.message; }
+  $('p-name').placeholder = plan ? plan.name : 'app'; $('p-up').disabled = !!err;
+  $('p-plan').replaceChildren(...(err ? [el('div', { className: 'error', textContent: err })] : [el('ul', {}, ...plan.services.map((s) => el('li', {}, el('b', { textContent: s.service }), el('span', { className: 'dim', textContent: '  ' + s.image + (s.deps.length ? ', after ' + s.deps.map((d) => d.service).join(' and ') : '') })))), ...(plan.warnings.length ? [el('ul', { className: 'warn' }, ...plan.warnings.map((w) => el('li', { textContent: w })))] : [])]));
+  return err ? null : plan;
+}
+async function keepProject() {
+  let plan = check(), p = project(draft.was); const name = draft.was || draft.name || (plan && plan.name); if (!name || (!draft.was && !plan && project(name))) return null;
+  if (!p) { p = { name }; } const files = { ...(draft.files || {}) };
+  if (picked && plan) { const c = await caches.open(FILES); for (const f of plan.needs) await c.put(fileUrl({ name }, f), new Response(picked.get(f))); }
+  Object.assign(p, { yaml: draft.yaml, env: draft.env, files }); if (!projects.includes(p)) projects.push(p); saveProjects(); draft = { ...p, was: name }; return p;
+}
+for (const i of ['p-yaml', 'p-env', 'p-name']) $(i).oninput = check;
+$('p-new').onclick = () => editProject(null); $('p-back').onclick = () => go('compose'); $('p-pick').onclick = () => $('p-dir').click();
+$('p-save').onclick = async () => { try { if (await keepProject()) go('compose'); } catch (e) { $('p-plan').replaceChildren(el('div', { className: 'error', textContent: e.message })); } };
+$('p-up').onclick = async () => { try { const p = await keepProject(); if (p) await startProject(p); } catch (e) { $('p-plan').replaceChildren(el('div', { className: 'error', textContent: e.message })); } };
+async function useFolder(all) {     // [[path, File]]
+  const skip = /(^|\/)(node_modules|\.git)\//; all = all.filter(([f]) => !skip.test(f)); if (all.length > 5000) throw new Error('This folder has too many files.');
+  picked = new Map(all); draft.files = {}; for (const [f, b] of all) draft.files[f] = b.size < 65536 && /(^|\/|\.)env([.-]|$)/.test(f) ? await b.text() : null;
+  const main = ['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'].find((f) => picked.has(f)); if (main) $('p-yaml').value = await picked.get(main).text();
+  if (picked.has('.env') && !$('p-env').value.trim()) $('p-env').value = await picked.get('.env').text(); check();
+}
+$('p-dir').onchange = () => { const all = [...$('p-dir').files].map((f) => [f.webkitRelativePath.split('/').slice(1).join('/'), f]); if (!draft.was && !$('p-name').value && $('p-dir').files[0]) $('p-name').value = $('p-dir').files[0].webkitRelativePath.split('/')[0].toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24); $('p-dir').value = ''; useFolder(all).catch((e) => $('p-plan').replaceChildren(el('div', { className: 'error', textContent: e.message }))); };
+
+// ── Inside a container ──────────────────────────────────────────────────────
+// kx86/agent.c answers in the guest; the connection goes through the frame's own network.
+const READY = ['running', 'exited'];
+const bytes = (s) => new TextEncoder().encode(s), text = (b) => new TextDecoder().decode(b);
+const join = (list) => { const o = new Uint8Array(list.reduce((a, b) => a + b.length, 0)); let p = 0; for (const b of list) { o.set(b, p); p += b.length; } return o; };
+// Sends one request. onData gets what follows the first line; resolves once that line says ok.
+function ask(l, request, { onData, onEnd = () => {}, body, wait = 20000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const w = l.frame.contentWindow, a = w && w.__lotAgent;
+    if (!a || !w.__slirp) return reject(new Error('the container is not ready yet'));
+    let first = [], open = true, answered = false;
+    const end = () => { if (!open) return; open = false; clearTimeout(timer); if (!answered) reject(new Error('the container did not answer')); else onEnd(); };
+    const timer = setTimeout(() => { if (!answered) { stream.close(); end(); } }, wait);
+    const ws = {
+      binaryType: 'arraybuffer', readyState: 1, close: end,
+      send(g) {
+        let b = (g instanceof Uint8Array || ArrayBuffer.isView(g) ? new Uint8Array(g.buffer, g.byteOffset, g.byteLength) : new Uint8Array(g)).slice();
+        if (!answered) {
+          first.push(b); b = join(first); first = [b]; const n = b.indexOf(10); if (n < 0) return;
+          answered = true; clearTimeout(timer); const line = text(b.subarray(0, n)); b = b.slice(n + 1);
+          if (!line.startsWith('ok ')) { reject(new Error(line.replace(/^err /, ''))); return; }
+          resolve(Object.assign(stream, { size: Number(line.slice(3)) }));
+        }
+        if (b.length && onData) onData(b);
+      },
+    };
+    const stream = { send: (b) => { if (open && ws.onmessage) ws.onmessage({ data: b.slice().buffer }); }, close: () => { if (ws.onclose) { try { ws.onclose({}); } catch (_) {} } open = false; } };
+    w.__slirp.injectConnect(a.port, ws);
+    stream.send(bytes(a.token + ' ' + request + '\n')); if (body) stream.send(body);
+  });
+}
+async function fetchAll(l, request, body, wait) {
+  const got = []; let size = 0, done; const over = new Promise((r) => (done = r));
+  const s = await ask(l, request, { onData: (b) => { got.push(b); size += b.length; }, onEnd: done, body, wait: wait || (body ? 120000 : 20000) });
+  await over; if (request.startsWith('get ') && size !== s.size) throw new Error('the download stopped early');
+  return join(got);
+}
+const enc = (p) => encodeURIComponent(p);
+
+function newTerminal(host) {
+  const t = new Terminal({ cursorBlink: true, fontFamily: "'Menlo','Monaco','Consolas',monospace", fontSize: 13, scrollback: 10000, theme: { background: '#0b0d10', foreground: '#d5d8dc', cursor: '#7ab8f5' } });
+  const fit = new FitAddon.FitAddon(); t.loadAddon(fit); t.open(host); return { t, fit: () => { try { fit.fit(); } catch (_) {} } };
+}
+// The pane that shows a tab; 'frame' is the container's own page.
+function paneOf(c, tab) {
+  const l = live.get(c.name), s = stateOf(c); if (!l) return '';
+  if (tab === 'web') return 'frame';
+  if (!READY.includes(s.state)) return 'frame';                // download progress and errors are on its terminal
+  if (tab === 'term' && s.interactive !== false) return 'frame';
+  const key = tab === 'term' ? 'log' : tab;
+  if (!l.panes[key]) { l.panes[key] = { log: logPane, shell: shellPane, files: filesPane }[key](c, l); $('stage').append(l.panes[key].el); }
+  return key;
+}
+function logPane(c, l) {
+  const host = el('div', { className: 'screen' }), note = el('span', { className: 'dim' });
+  const box = el('div', { className: 'pane' }, el('div', { className: 'bar' }, note, el('button', { className: 'push', textContent: 'Clear', onclick: () => x && x.t.clear() }), el('button', { textContent: 'Download', onclick: () => saveLog() })), host);
+  let x, s, over = false;
+  const saveLog = () => { x.t.selectAll(); const all = x.t.getSelection(); x.t.clearSelection(); download(c.name + '.log', bytes(all)); };
+  async function follow(from = -1) {
+    try { s = await ask(l, 'log ' + from, { onData: (b) => x.t.write(b), onEnd: () => { if (!over) { note.textContent = 'Connection lost, trying again…'; setTimeout(() => { x.t.reset(); follow(); }, 2000); } } }); note.textContent = s.size > 0 ? 'Following. Older lines are not shown.' : 'Following'; }
+    catch (e) { if (!over) { note.textContent = e.message + ', trying again…'; setTimeout(() => follow(from), 2000); } }
+  }
+  return { el: box, show() { if (!x) { x = newTerminal(host); x.t.options.convertEol = true; x.t.options.disableStdin = true; x.fit(); follow(); } x.fit(); }, fit() { if (x) x.fit(); }, end() { over = true; if (s) s.close(); } };
+}
+function shellPane(c, l) {
+  const host = el('div', { className: 'screen' }), note = el('span', { className: 'dim' });
+  let x, s, kind = 'sh', run = 0;
+  const b1 = el('button', { textContent: 'In the container', onclick: () => open('sh') }), b2 = el('button', { textContent: 'Debug tools', title: "A shell outside the container, with LinuxOnTab's own programs. For images without a shell.", onclick: () => open('dbg') });
+  const box = el('div', { className: 'pane' }, el('div', { className: 'bar' }, b1, b2, note), host);
+  async function open(k) {
+    kind = k; const me = ++run; if (s) s.close(); s = null; x.t.reset(); x.fit(); b1.className = k === 'sh' ? 'go' : ''; b2.className = k === 'dbg' ? 'go' : ''; note.textContent = 'Connecting…';
+    try {
+      const n = await ask(l, k + ' ' + x.t.rows + ' ' + x.t.cols, { onData: (b) => { if (me === run) x.t.write(b); }, onEnd: () => { if (me === run) { s = null; note.textContent = 'Ended. Press a key for a new one.' + (k === 'sh' ? ' If this image has no shell, use Debug tools.' : ''); } } });
+      if (me !== run) return n.close(); s = n; note.textContent = k === 'dbg' ? "LinuxOnTab's tools; the container's files are in this directory" : ''; x.t.focus();
+    } catch (e) { if (me === run) note.textContent = e.message + '. Press a key to try again.'; }
+  }
+  return { el: box, show() {
+    if (!x) { x = newTerminal(host); x.t.onData((d) => { if (s) s.send(bytes(d)); else if (!note.textContent.startsWith('Conn')) open(kind); }); x.t.onResize(({ rows, cols }) => { if (s) s.send(new Uint8Array([255, rows >> 8, rows & 255, cols >> 8, cols & 255])); }); open('sh'); }
+    x.fit(); x.t.focus(); }, fit() { if (x) x.fit(); }, end() { run++; if (s) s.close(); } };
+}
+function download(name, data) { const a = el('a', { href: URL.createObjectURL(new Blob([data])), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); }
+const sizeText = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+function filesPane(c, l) {
+  const crumbs = el('span', { className: 'crumbs mono' }), note = el('span', { className: 'error', style: 'margin:0' }), body = el('div', { className: 'body' }), tools = el('span', { className: 'push' });
+  const box = el('div', { className: 'pane files' }, el('div', { className: 'bar' }, crumbs, note, tools), body), pick = el('input', { type: 'file', multiple: true, hidden: true });
+  box.append(pick); let dir = '/', dirty = false, turn = 0;
+  const at = (n) => (dir === '/' ? '/' : dir + '/') + n;
+  const act = async (f) => { note.textContent = ''; try { await f(); } catch (e) { note.textContent = e.message; } };
+  const leave = () => !dirty || confirm('Discard your changes to this file?');
+  function where(path, file) {
+    const parts = path.split('/').filter(Boolean);
+    crumbs.replaceChildren(el('button', { textContent: '/', title: 'The top directory', onclick: () => list('/') }), ...parts.flatMap((p, i) => [el('button', { textContent: p, onclick: () => (file && i === parts.length - 1 ? 0 : list('/' + parts.slice(0, i + 1).join('/'))) }), i < parts.length - 1 ? '/' : '']));
+  }
+  async function list(d) {
+    if (!leave()) return; dirty = false; const me = ++turn;
+    await act(async () => {
+      const rows = text(await fetchAll(l, 'ls ' + enc(d))).split('\n').filter(Boolean).map((r) => { const f = r.split(' '); return { mode: parseInt(f[0], 8), dir: f[1] === '1', size: +f[2], time: +f[3], name: decodeURIComponent(f[4]), to: decodeURIComponent(f[5] || '') }; });
+      if (me !== turn) return; dir = d; where(d);
+      rows.sort((a, b) => b.dir - a.dir || (a.name < b.name ? -1 : 1));
+      tools.replaceChildren(el('button', { textContent: 'Refresh', onclick: () => list(dir) }), ' ', el('button', { textContent: 'New folder', onclick: () => { const n = prompt('Name of the new folder'); if (n) act(async () => { await fetchAll(l, 'mkdir ' + enc(at(n))); await list(dir); }); } }), ' ', el('button', { textContent: 'Upload', onclick: () => pick.click() }));
+      body.replaceChildren(table([['Name'], ['Size'], ['Changed', 'wide'], ['']], rows.map((f) => el('tr', {},
+        el('td', {}, el('button', { className: 'link mono', textContent: f.name + (f.dir ? '/' : ''), onclick: () => (f.dir ? list(at(f.name)) : show(f)) }), el('span', { className: 'dim mono', textContent: f.to ? '  → ' + f.to : '' })),
+        el('td', { className: 'dim', textContent: f.dir ? '' : sizeText(f.size) }), el('td', { className: 'dim wide', textContent: new Date(f.time * 1000).toLocaleString() }),
+        el('td', { className: 'acts' }, ...(f.dir ? [] : [el('button', { textContent: 'Download', onclick: () => act(async () => download(f.name, await fetchAll(l, 'get ' + enc(at(f.name))))) })]),
+          el('button', { textContent: 'Delete', className: 'bad', onclick: () => { if (confirm('Delete ' + at(f.name) + (f.dir && !f.to ? ' and everything in it' : '') + '?')) act(async () => { await fetchAll(l, 'rm ' + enc(at(f.name))); await list(dir); }); } }))))));
+      body.scrollTop = 0;
+    });
+  }
+  function show(f) {
+    const path = at(f.name); if (f.size > 1048576) { note.textContent = f.name + ' is too large to show here; download it instead.'; return; } const me = ++turn;
+    return act(async () => {
+      const data = await fetchAll(l, 'get ' + enc(path)); let t; try { t = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data); } catch (_) {}
+      if (me !== turn) return; if (t === undefined || t.includes('\0')) { note.textContent = f.name + ' is not a text file; download it instead.'; return; }
+      const area = el('textarea', { value: t, spellcheck: false, oninput: () => { dirty = true; save.disabled = false; } }), crlf = t.includes('\r\n');
+      const save = el('button', { className: 'go', textContent: 'Save', disabled: true, onclick: () => act(async () => { const d = bytes(crlf ? area.value.replace(/\r?\n/g, '\r\n') : area.value); save.disabled = true; dirty = false; try { await fetchAll(l, 'put ' + enc(path) + ' ' + d.length, d); } catch (e) { dirty = true; save.disabled = false; throw e; } }) });
+      area.setAttribute('aria-label', path); where(path, true); tools.replaceChildren(save, ' ', el('button', { textContent: 'Close', onclick: () => list(dir) })); body.replaceChildren(area);
+    });
+  }
+  const upload = (files) => act(async () => { for (const f of files) { note.textContent = 'Uploading ' + f.name + '…'; const d = new Uint8Array(await f.arrayBuffer()); await fetchAll(l, 'put ' + enc(at(f.name)) + ' ' + d.length, d); } note.textContent = ''; await list(dir); });
+  pick.onchange = () => { upload([...pick.files]); pick.value = ''; };
+  box.ondragover = (e) => { e.preventDefault(); box.classList.add('drop'); }; box.ondragleave = () => box.classList.remove('drop');
+  box.ondrop = (e) => { e.preventDefault(); box.classList.remove('drop'); if (leave()) upload([...e.dataTransfer.files]); };
+  return { el: box, show() { if (!body.firstChild) list(dir); }, end() { turn++; } };
+}
+// The header grows when a long status wraps.
+new ResizeObserver(() => { const d = $('detail'); if (!d.hidden) { $('stage').style.top = d.offsetTop + d.offsetHeight + 'px'; dispatchEvent(new Event('resize')); } }).observe($('detail'));
+addEventListener('resize', () => { for (const l of live.values()) for (const p of Object.values(l.panes)) if (p.on && p.fit) p.fit(); });
+
+// ── Images ──────────────────────────────────────────────────────────────────
+function images() {
+  const out = [];
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('lot.oci.')) { try { out.push(JSON.parse(localStorage.getItem(k))); } catch (_) {} } }
+  return out.sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+async function removeImage(im) {
+  if (!confirm('Delete ' + im.name + ' from this browser? It can be downloaded again.')) return;
+  localStorage.removeItem('lot.oci.' + im.name);
+  if (!images().some((x) => x.digest === im.digest)) { try { await (await caches.open('lot-container-images-v1')).delete('./container-image/' + im.digest.replace(':', '-')); } catch (_) {} }
+  render();
+}
+
+// ── Volumes ─────────────────────────────────────────────────────────────────
+let vols = null, room = 0;
+async function loadVolumes() { try { vols = (await LotVolume.list()).sort((a, b) => (a.name < b.name ? -1 : 1)); const e = await navigator.storage.estimate(); room = Math.max(0, e.quota - e.usage); } catch (_) { vols = vols || []; } render(); }
+setInterval(() => { if (view.page === 'volumes' && !document.hidden) loadVolumes(); }, 3000);
+async function dropVolume(v, by) {
+  if (!confirm('Delete the volume ' + v.name + ' and everything in it (' + sizeText(v.used) + ')? This cannot be undone.' + (by.length ? ' ' + by.map((c) => c.name).join(', ') + ' will start with an empty one.' : ''))) return;
+  try { await LotVolume.remove(v.name); } catch (e) { alert(e.message); } loadVolumes();
+}
+
+// ── Cloud ───────────────────────────────────────────────────────────────────
+// A container, or a whole Compose project, runs in one place: here or in the cloud. Changing the place
+// stops it, copies its volumes and starts the same image there. Off unless the page is given a cloud, and for
+// now that must be the mock on this computer: a link must not be able to send anyone's variables elsewhere.
+const CLOUD = globalThis.LotCloud && globalThis.LotPlans && (() => { const q = new URLSearchParams(location.search); if (q.has('cloud')) localStorage.setItem('lot.cloud', q.get('cloud')); const u = (localStorage.getItem('lot.cloud') || '').replace(/\/$/, ''); return u && LotCloud.isLocal(u) && LotCloud.isLocal(location.origin) ? u : LotCloud.HOME; })();
+const cloud = CLOUD && LotCloud.client(CLOUD, localStorage.getItem('lot.cloud.token') || '');
+let offers = null, account = null, runs = new Map(), copies = [], cloudError = '', logText = '';
+const dollars = (x) => '$' + (x && x < 0.01 ? x.toFixed(4) : x.toFixed(2)), gig = (b) => (b / 2 ** 30 >= 1 || !b ? +(b / 2 ** 30).toFixed(1) + ' GB' : sizeText(b));
+function remoteState(c) { const r = runs.get(c.run); if (!c.run) return { state: 'stopped' }; if (!r) return { state: cloudError ? 'unknown' : 'starting' }; return r.state === 'exited' && (r.why || r.code) ? { state: 'failed', error: r.why || 'code ' + r.code } : r.state === 'exited' ? { state: 'stopped' } : { state: r.state }; }
+async function refreshCloud() {
+  if (!cloud) return; if (!offers) { try { offers = await cloud.offers(); cloudError = ''; } catch (e) { cloudError = e.message; } } if (!cloud.token) { render(); return; }
+  // The relay's ticket lasts an hour; containers that open their connection read it from here.
+  try { const t = JSON.parse(sessionStorage.getItem('lot.relay') || '{}'); if (!(t.expires > Date.now() + 1800e3)) { const n = await cloud.relay(); if (n.ticket) sessionStorage.setItem('lot.relay', JSON.stringify(n)); } } catch (_) {}
+  try { const [a, r, v] = await Promise.all([cloud.account(), cloud.runs(), cloud.volumes()]); account = a; runs = new Map(r.map((x) => [x.id, x])); copies = v; cloudError = ''; const c = view.page === 'detail' && find(view.name); if (c && c.where === 'cloud' && c.run && runs.has(c.run)) logText = await cloud.logs(c.run); }
+  catch (e) { cloudError = e.message; if (e.code === 'sign-in') { signedOut(); } } render();
+}
+if (cloud) { $('n-account').hidden = false; setTimeout(refreshCloud); setInterval(() => { if (!document.hidden || list.some((c) => c.where === 'cloud' && ['starting', 'waiting', 'stopping'].includes(stateOf(c).state))) refreshCloud(); }, 3000); }
+function signedOut() { cloud.token = ''; localStorage.removeItem('lot.cloud.token'); sessionStorage.removeItem('lot.relay'); account = null; runs = new Map(); copies = []; }
+const base64 = (b) => { let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
+async function cloudFiles(c) {
+  const out = []; let n = 0;
+  for (const f of (c.opts || {}).files || []) { let d; if (f.text === undefined) { const r = await (await caches.open(FILES)).match(f.url); if (!r) throw new Error('a project file is gone: ' + f.to); d = new Uint8Array(await r.arrayBuffer()); } else d = bytes(f.text); n += d.length; if (n > 8 << 20) throw new Error('its project files are larger than 8 MB, which is too much for the cloud'); out.push({ to: f.to, mode: f.mode || (d[0] === 35 && d[1] === 33 ? 0o755 : 0o644), data: base64(d) }); }
+  return out;
+}
+async function startCloud(c) {
+  waiting.delete(c.name); if (!cloud || !cloud.token) { waiting.set(c.name, { state: 'failed', error: 'sign in to the cloud first' }); render(); return; }
+  // The key is saved before asking, so that asking again after a lost answer finds the same container.
+  if (!c.key) { c.key = 'k' + crypto.randomUUID(); save(); } const o = c.opts || {}; waiting.set(c.name, { state: 'starting' }); render();
+  try { const files = await cloudFiles(c), r = await cloud.run({ files, key: c.key, name: c.name, image: c.image, cmd: c.cmd, env: c.env, size: c.size || 's', volumes: (o.volumes || []).map((v) => ({ name: v.name, to: v.to, nocopy: !!v.nocopy })), entrypoint: o.entrypoint || [], user: String(o.user || ''), workdir: o.workdir || '', group: c.project || '', names: c.names || [] }); c.run = r.id; c.key = ''; save(); runs.set(r.id, r); waiting.delete(c.name); }
+  catch (e) { if (e.code !== 'offline') { c.key = ''; save(); } waiting.set(c.name, { state: 'failed', error: e.message }); } refreshCloud();
+}
+async function stopCloud(c) {
+  waiting.delete(c.name); if (!c.run || (runs.get(c.run) || {}).state === 'exited') { render(); return; }
+  for (let n = 0; ; n++) { const r = await cloud.stop(c.run); runs.set(r.id, r); render(); if (r.state === 'exited') break; if (n > 60) throw new Error(c.name + ' does not stop in the cloud.'); await new Promise((ok) => setTimeout(ok, 1000)); } refreshCloud();
+}
+// Copies one volume; if both copies changed, the user decides.
+async function copyVolume(name, up, onProgress) {
+  const go = (force) => cloud[up ? 'push' : 'pull'](name, { force, onProgress });
+  try { return await go(false); } catch (e) {
+    if (e.code !== 'conflict') throw e;
+    if (!confirm(e.message + (up ? ' Replace the cloud copy with the one in this browser?' : ' Replace the one in this browser with the cloud copy?') + ' The other one is lost.')) throw new Error('Nothing was copied: the two copies of ' + name + ' are different.'); return go(true);
+  }
+}
+async function move(what, to, size) {
+  const p = what.yaml ? what : null, all = p ? members(p) : [what], was = all.some((c) => isOn(c) || waiting.has(c.name)), say = (t) => { for (const c of all) moving.set(c.name, t); render(); };
+  const volumes = [...new Set(all.flatMap(volumesOf))]; say('stopping');
+  try {
+    const other = list.find((c) => !all.includes(c) && isOn(c) && volumesOf(c).some((v) => volumes.includes(v))); if (other) throw new Error('Stop ' + other.name + ' first: it uses the same volume.');
+    if (p) await stopProject(p); else await stop(what);
+    for (const v of volumes) { const f = (x) => say((to === 'cloud' ? 'uploading ' : 'downloading ') + v + ' ' + Math.round(x * 100) + '%'); f(0); if (to === 'cloud') await LotVolume.create(v); if (to === 'cloud' || copies.some((x) => x.name === v)) await copyVolume(v, to === 'cloud', f); }
+    for (const x of p ? [p, ...all] : all) { x.where = to; if (to === 'cloud') x.size = size; else { x.run = ''; x.key = ''; } } save(); saveProjects();
+  } catch (e) { alert('Not moved: ' + e.message); return; } finally { for (const c of all) moving.delete(c.name); render(); refreshCloud(); }
+  if (was) { if (p) await startProject(p); else start(what); }
+}
+function askMove(what, to) {
+  if (!cloud.token || !account) { go('account'); return; } const P = LotPlans, p = what.yaml ? what : null, all = p ? members(p) : [what], volumes = [...new Set(all.flatMap(volumesOf))], many = all.length, pl = P.PLANS[account.plan];
+  if (to === 'cloud') {
+    if (!pl.runs) { alert('Cloud containers need the Plus or Pro plan.'); go('account'); return; } if (many > pl.runs) { alert(what.name + ' has ' + many + ' containers, and your ' + pl.name + ' plan runs ' + pl.runs + ' in the cloud at a time.'); return; }
+  }
+  $('m-title').textContent = to === 'cloud' ? 'Run ' + what.name + ' in the cloud?' : 'Run ' + what.name + ' in this browser?'; $('m-go').textContent = to === 'cloud' ? 'Move to the cloud' : 'Move here'; $('m-pick').hidden = to !== 'cloud';
+  $('m-size').replaceChildren(...Object.entries(P.SIZES).map(([k, z]) => new Option(z.name + ': ' + z.cpu + ' CPU, ' + z.mem + ' GB memory, $' + z.hour + ' an hour', k, false, k === (what.size || 's'))));
+  const text = () => { const z = P.SIZES[$('m-size').value], h = z.hour * many; $('m-text').replaceChildren(...[
+    ...(all.some(isOn) ? ['It is stopped first. Files written outside its volumes are lost.'] : []), volumes.length ? (to === 'cloud' ? 'Its volumes are copied to the cloud: ' : 'Its volumes are copied back here: ') + volumes.join(', ') + '.' : 'It has no volumes, so no files are copied.',
+    ...(to === 'cloud' ? ['Its settings are sent too, including its variables and any passwords in them.' + (all.some((c) => c.opts && c.opts.files && c.opts.files.length) ? ' So are the project files it uses.' : ''), 'It keeps running when this tab is closed.', 'You pay $' + +h.toFixed(3) + ' an hour while it runs' + (many > 1 ? ' (' + many + ' containers)' : '') + ', counted by the second. At your limit of $' + account.limit + ' a month it is stopped.', ...(p ? [] : ['Containers in this browser cannot reach it by name.'])] : ['Running here costs nothing.'])].map((t) => el('li', { textContent: t }))); };
+  $('m-size').onchange = text; text(); $('move').returnValue = ''; $('move').onclose = () => { if ($('move').returnValue === 'go') move(what, to, $('m-size').value); }; $('move').showModal();
+}
+const placeSwitch = (what, all) => { const at = what.where === 'cloud' ? 'cloud' : 'here', busy = all.some((c) => ['moving', 'stopping'].includes(stateOf(c).state)); return el('span', { className: 'seg', role: 'group', ariaLabel: 'Where ' + what.name + ' runs' }, ...[['here', 'This browser'], ['cloud', 'Cloud']].map(([k, t]) => { const b = el('button', { className: k === at ? 'on' : '', textContent: t, disabled: k === at || busy, onclick: () => askMove(what, k) }); b.setAttribute('aria-pressed', String(k === at)); return b; })); };
+let asked = '';                // the address a code was sent to
+const keepToken = () => localStorage.setItem('lot.cloud.token', cloud.token);
+function signInForm(act) {
+  const field = (o) => el('input', { className: 'money', style: 'width:260px', ...o }), test = offers && offers.mock ? [el('p', { className: 'dim', style: 'margin:22px 0 10px', textContent: 'Or without an address, for testing:' }), el('button', { textContent: 'Create a test account', onclick: act(async () => { await cloud.signIn(); keepToken(); }) })] : [];
+  if (!offers || !offers.mail) return test; const mail = field({ type: 'email', id: 'a-mail', required: true, autocomplete: 'email', value: asked }), code = field({ id: 'a-code', inputMode: 'numeric', autocomplete: 'one-time-code', pattern: ' *[0-9]{6} *', required: true });
+  const send = (input, text, f) => { const form = el('form', { className: 'head' }, input, el('button', { className: 'go', textContent: text })); form.onsubmit = (e) => { e.preventDefault(); document.activeElement.blur(); act(f)(); }; return form; };
+  return asked ? [el('p', { style: 'margin-bottom:10px' }, el('label', { htmlFor: 'a-code', textContent: 'We sent a code to ' + asked + '. Enter it here:' })), send(code, 'Sign in', async () => { await cloud.enter(asked, code.value); asked = ''; keepToken(); }), el('button', { textContent: 'Use another address', onclick: () => { asked = ''; drawn = ''; render(); } }), ...test]
+    : [el('p', { style: 'margin-bottom:10px' }, el('label', { htmlFor: 'a-mail', textContent: 'Your email address. We send a code to sign in with; there is no password.' })), send(mail, 'Send code', async () => { await cloud.askCode(mail.value); asked = mail.value.trim(); drawn = ''; }), ...test];
+}
+// Only ever to the payment provider's own pages.
+const toPay = (u) => { const x = new URL(u); if (x.protocol !== 'https:' || !['checkout.stripe.com', 'billing.stripe.com'].includes(x.hostname)) throw new Error('The payment page has an unexpected address.'); location.assign(u); };
+function accountPage() {
+  const P = LotPlans, mock = offers && offers.mock ? el('div', { className: 'note', textContent: 'Test mode: this cloud is on your computer. ' + (offers.pay ? '' : 'Nothing is charged. ') + (offers.runs === 'mock' ? 'Cloud containers do not really run.' : 'Cloud containers run in Docker here.') }) : '', err = el('div', { className: 'error', role: 'alert', textContent: cloudError });
+  const act = (f) => async () => { try { await f(); } catch (e) { alert(e.message); } refreshCloud(); };
+  if (!cloud.token || !account) return [el('div', { className: 'head' }, el('h2', { textContent: 'Plan and usage' })), mock, err, ...signInForm(act)];
+  const a = account, use = (t, x) => [el('span', { textContent: t }), el('progress', { max: 1, value: x.of ? Math.min(1, x.used / x.of) : 0, ariaLabel: t }), el('span', { className: 'dim', textContent: gig(x.used) + ' of ' + gig(x.of) })];
+  const limit = el('input', { className: 'money', type: 'number', min: 0, max: 1000, step: 1, value: a.limit, id: 'a-limit' });
+  return [el('div', { className: 'head' }, el('h2', { textContent: 'Plan and usage' }), el('span', { className: 'dim', textContent: a.email || 'test account' }), el('button', { className: 'push', textContent: 'Sign out', onclick: act(async () => { await cloud.signOut(); signedOut(); }) })), mock, err,
+    el('div', { className: 'cards' }, ...Object.entries(P.PLANS).map(([k, p]) => el('div', { className: 'card' + (k === a.plan ? ' on' : '') }, el('h3', { textContent: p.name }), el('div', { className: 'price', textContent: '$' + p.price }, el('span', { className: 'dim', style: 'font-size:13px;font-weight:400', textContent: p.price ? ' a month' : '' })),
+      el('ul', {}, ...['Unlimited containers in this browser', gig(p.storage) + ' of cloud storage for volumes', gig(p.transfer) + ' of volume downloads a month', gig(p.relay) + ' a month for downloading images and what containers fetch', p.runs ? 'Up to ' + p.runs + ' cloud containers at a time, paid by the second' : 'No cloud containers'].map((t) => el('li', { textContent: t }))),
+      k === a.plan ? el('span', { className: 'dim', textContent: 'Your plan' }) : el('button', { textContent: k === 'free' && offers && offers.pay ? 'End subscription' : 'Switch to ' + p.name, onclick: act(async () => { if (offers && offers.pay) toPay(k === 'free' ? await cloud.portal() : await cloud.checkout(k)); else await cloud.setPlan(k); }) })))),
+    el('h3', { className: 'sub', textContent: 'This month' }), el('div', { className: 'use' }, ...use('Cloud storage', a.storage), ...use('Volume downloads', a.transfer), ...use('Images and internet', a.relay), el('span', { textContent: 'Cloud containers' }), el('progress', { max: 1, value: a.limit ? Math.min(1, a.spent / a.limit) : 0, ariaLabel: 'Cloud containers' }), el('span', { className: 'dim', textContent: dollars(a.spent) + ' of your $' + a.limit + ' limit' })),
+    el('h3', { className: 'sub', textContent: 'Spending limit' }), el('p', { className: 'dim', style: 'margin-bottom:10px;max-width:640px', textContent: 'The most that cloud containers may cost in a month. When it is reached they are stopped, and their volumes are kept.' }),
+    el('div', { className: 'head' }, el('label', { htmlFor: 'a-limit', textContent: '$' }), limit, el('button', { textContent: 'Save', onclick: act(async () => { if (!limit.reportValidity() || limit.value === '') return; await cloud.setLimit(+limit.value); }) })),
+    el('h3', { className: 'sub', textContent: 'Cloud container sizes' }), table([['Size'], ['CPU'], ['Memory'], ['Price an hour']], Object.values(P.SIZES).map((z) => el('tr', {}, el('td', { textContent: z.name }), el('td', { textContent: z.cpu }), el('td', { textContent: z.mem + ' GB' }), el('td', { textContent: '$' + z.hour }))))];
+}
+const busyVolume = new Map();
+async function syncVolume(name, up) {
+  const show = (x) => { busyVolume.set(name, (up ? 'uploading ' : 'downloading ') + Math.round(x * 100) + '%'); render(); };
+  show(0); try { await copyVolume(name, up, show); } catch (e) { alert(e.message); } busyVolume.delete(name); loadVolumes(); refreshCloud();
+}
+function cloudCell(v, c) {       // v: here, c: in the cloud; either may be missing
+  const t = busyVolume.get((v || c).name), text = t || (c && c.run ? 'used by ' + c.run : !c ? 'not copied' : !v ? gig(c.bytes) : v.incoming ? 'copy not finished' : v.sync && v.sync.rev === c.rev ? 'copied ' + new Date(c.at).toLocaleDateString() : 'different'), n = (v || c).name, off = !!t || !!(v && v.busy) || !!(c && c.run);
+  return el('td', {}, el('div', { className: 'dim', textContent: text }), ...(cloud.token ? [v && !v.incoming ? el('button', { textContent: 'Copy to cloud', disabled: off, onclick: () => syncVolume(n, true) }) : '', ' ', c ? el('button', { textContent: 'Get cloud copy', disabled: off, onclick: () => syncVolume(n, false) }) : '', ' ', c ? el('button', { className: 'bad', textContent: 'Delete cloud copy', disabled: off, onclick: async () => { if (!confirm('Delete the cloud copy of ' + n + '? ' + (v ? 'The one in this browser is kept.' : 'There is no copy in this browser, so its files are lost.') + ' This cannot be undone.')) return; try { await cloud.dropVolume(n); } catch (e) { alert(e.message); } refreshCloud(); } }) : ''] : []));
+}
+
+// ── Views ───────────────────────────────────────────────────────────────────
+let view = { page: 'containers' };
+const go = (page, name, tab) => { view = { page, name, tab: tab || 'term' }; drawn = ''; render(); };
+const LABEL = { stopped: 'stopped', downloading: 'downloading', starting: 'starting', stopping: 'stopping', running: 'running', exited: 'exited', failed: 'failed' };
+const describe = (s) => s.state === 'moving' ? s.text : s.trouble && s.state !== 'stopping' ? 'trouble: ' + s.trouble : s.state === 'downloading' && s.total ? 'downloading ' + Math.round(100 * s.done / s.total) + '% of ' + MB(s.total)
+  : s.state === 'waiting' ? (s.on ? 'waiting for ' + s.on : 'waiting') : s.state === 'blocked' ? 'not started: ' + s.on + ' failed'
+  : s.state === 'exited' ? 'exited with code ' + s.code : s.state === 'failed' ? 'failed: ' + s.error : LABEL[s.state] || s.state;
+const WEB = [80, 3000, 5000, 8000, 8080, 8081, 8888, 9000];
+function actions(c) {
+  const on = isOn(c) || (waiting.get(c.name) || {}).state === 'waiting', busy = ['stopping', 'moving'].includes(stateOf(c).state);
+  if (busy) return [];
+  return [stateOf(c).state === 'exited' && c.where !== 'cloud' ? el('button', { textContent: 'Start', title: 'Run its command again. Its files are kept.', onclick: () => rerun(c) }) : on ? el('button', { textContent: 'Stop', onclick: () => { if (askStop(c, 'Stop')) Promise.resolve(stop(c)).catch((e) => alert(e.message)); } }) : el('button', { textContent: 'Start', onclick: () => start(c) }),
+          ' ', el('button', { textContent: 'Delete', className: 'bad', onclick: () => remove(c) })];
+}
+const table = (heads, rows) => el('table', {}, el('thead', {}, el('tr', {}, ...heads.map((h) => el('th', { textContent: h[0], className: h[1] || '' })))), el('tbody', {}, ...rows));
+const emptyBox = (text) => el('div', { className: 'empty' }, el('div', { textContent: text }), ...TRY.slice(0, 3).map((t) => el('button', { textContent: 'Run ' + t.ref, onclick: () => openRun(t) })));
+
+let drawn = '';                // rebuild only on change: a rebuild under the pointer loses clicks
+function render() {
+  const ims = images();
+  const sig = JSON.stringify([view, cloudError, offers, asked, sessionStorage.getItem('lot.hub') ? 1 : 0, account, view.page === 'volumes' ? [copies, [...busyVolume]] : 0, view.page === 'detail' ? [logText, [...runs.values()].map((x) => x.seconds)] : 0, projects.map((p) => p.where), list.map((c) => c.where + (c.size || '')), view.page === 'volumes' ? vols : 0, projects.map((p) => p.name + p.yaml.length), list.map((c) => [c.name, describe(stateOf(c)), (stateOf(c).ports || []).join()]), ims.map((i) => i.name + i.digest)]);
+  if (sig === drawn) return; drawn = sig;
+  for (const p of ['containers', 'compose', 'project', 'images', 'volumes', 'account', 'detail']) $(p).hidden = view.page !== p;
+  $('n-containers').className = ['containers', 'detail'].includes(view.page) ? 'on' : ''; $('n-compose').className = ['compose', 'project'].includes(view.page) ? 'on' : ''; $('n-images').className = view.page === 'images' ? 'on' : ''; $('n-volumes').className = view.page === 'volumes' ? 'on' : ''; $('n-account').className = view.page === 'account' ? 'on' : '';
+  $('r-known').replaceChildren(...ims.map((i) => new Option('', i.name)));
+  const c = view.page === 'detail' ? find(view.name) : null;
+  $('info').hidden = !(c && view.tab === 'info');
+  const shown = c && view.tab !== 'info' ? paneOf(c, view.tab) : '';
+  for (const [n, l] of live) {
+    const here = c && c.name === n;
+    l.frame.className = here && shown === 'frame' ? 'on' : '';
+    for (const [k, p] of Object.entries(l.panes)) { const on = here && shown === k; if (on !== p.on) { p.on = on; p.el.classList.toggle('on', on); if (on && p.show) p.show(); } }
+  }
+
+  if (view.page === 'containers') {
+    $('count').textContent = list.length ? list.filter(isOn).length + ' of ' + list.length + ' started' : '';
+    $('c-list').replaceChildren(!list.length ? emptyBox('No containers yet. Most public Docker images for linux/amd64 run here.') : table(
+      [['Name'], ['Image'], ['Status'], ...(cloud ? [['Runs in']] : []), ['Ports', 'wide'], ['Address', 'wide'], ['']],
+      [...list].sort((a, b) => ((a.project || '') < (b.project || '') ? -1 : (a.project || '') > (b.project || '') ? 1 : 0)).flatMap((c, i, all) => { const s = stateOf(c); return [...(c.project && (!i || all[i - 1].project !== c.project) ? [el('tr', { className: 'group' }, el('td', { colSpan: 7, textContent: 'Compose project ' + c.project }))] : []), el('tr', {},
+        el('td', {}, el('span', { className: 'dot ' + s.state }), el('button', { className: 'link', textContent: c.name, onclick: () => go('detail', c.name) })),
+        el('td', { className: 'mono', textContent: c.image }), el('td', { className: s.state === 'failed' ? 'error' : 'dim', textContent: describe(s) }),
+        ...(cloud ? [el('td', {}, c.project ? el('span', { className: 'dim', textContent: c.where === 'cloud' ? 'Cloud' : 'This browser' }) : placeSwitch(c, [c]))] : []),
+        el('td', { className: 'mono wide', textContent: (s.ports || []).join(', ') }), el('td', { className: 'mono dim wide', textContent: c.where === 'cloud' ? '' : c.ip }), el('td', { className: 'acts' }, ...actions(c)))]; })));
+  } else if (view.page === 'compose') {
+    $('p-list').replaceChildren(!projects.length ? el('div', { className: 'empty' }, el('div', { textContent: 'No projects yet. Paste a compose.yaml and its services start together, connected by name.' }), el('button', { textContent: 'New project', onclick: () => editProject(null) })) : table([['Project'], ['Services'], ...(cloud ? [['Runs in']] : []), ['']],
+      projects.map((p) => { const m = members(p), up = m.filter((c) => isOn(c) || waiting.has(c.name)).length; return el('tr', {},
+        el('td', {}, el('span', { className: 'dot ' + (up ? 'running' : '') }), el('button', { className: 'link', textContent: p.name, onclick: () => editProject(p) })), el('td', { className: 'dim', textContent: m.length ? up + ' of ' + m.length + ' started' : 'not started yet' }), ...(cloud ? [el('td', {}, m.length ? placeSwitch(p, m) : el('span', { className: 'dim', textContent: 'start it once first' }))] : []),
+        el('td', { className: 'acts' }, el('button', { textContent: 'Edit', onclick: () => editProject(p) }), up ? el('button', { textContent: 'Stop', onclick: () => { if (confirm('Stop ' + p.name + '? Files its containers wrote outside volumes will be lost.')) stopProject(p); } }) : el('button', { textContent: 'Start', onclick: () => startProject(p).catch((e) => alert(e.message)) }), el('button', { textContent: 'Delete', className: 'bad', onclick: () => removeProject(p) }))); })));
+  } else if (view.page === 'volumes') {
+    const total = (vols || []).reduce((a, v) => a + v.used, 0); $('v-size').textContent = vols && vols.length ? sizeText(total) + ' in this browser' + (room ? ', about ' + (room / 2 ** 30).toFixed(0) + ' GB more allowed' : '') : '';
+    $('v-list').replaceChildren(!vols ? el('div', { className: 'dim', textContent: 'Loading…' }) : !vols.length && !copies.length ? el('div', { className: 'empty', textContent: 'No volumes yet. A volume keeps the files of one directory when its container stops. Name one when you run an image, or use a Compose file that has volumes.' }) : table([['Volume'], ['Size'], ['Used by'], ...(cloud ? [['Cloud copy']] : []), ['Created', 'wide'], ['']],
+      [...copies.filter((c) => !vols.some((v) => v.name === c.name)).map((c) => el('tr', {}, el('td', {}, el('span', { className: 'dot' }), el('span', { className: 'mono', textContent: c.name })), el('td', { className: 'dim', textContent: 'not in this browser' }), el('td', { className: 'dim', textContent: c.run || 'nothing' }), cloudCell(null, c), el('td', { className: 'wide' }), el('td'))), ...vols.map((v) => { const by = list.filter((c) => volumesOf(c).includes(v.name)); return el('tr', {},
+        el('td', {}, el('span', { className: 'dot ' + (v.busy ? 'running' : '') }), el('span', { className: 'mono', textContent: v.name })), el('td', { className: 'dim', textContent: sizeText(v.used) }), el('td', { className: 'dim', textContent: by.map((c) => c.name).join(', ') || (v.busy ? 'another tab' : 'nothing') }), ...(cloud ? [cloudCell(v, copies.find((c) => c.name === v.name))] : []),
+        el('td', { className: 'dim wide', textContent: new Date(v.created).toLocaleString() }), el('td', { className: 'acts' }, el('button', { textContent: 'Delete', className: 'bad', disabled: v.busy, title: v.busy ? 'Stop its container first' : '', onclick: () => dropVolume(v, by) }))); })]));
+  } else if (view.page === 'account') {
+    if (!cloud) { go('containers'); return; } if ($('account').contains(document.activeElement) && ['a-limit', 'a-mail', 'a-code'].includes(document.activeElement.id)) drawn = ''; else $('account').replaceChildren(...accountPage());
+  } else if (view.page === 'images') {
+    $('i-size').textContent = ims.length ? MB(ims.reduce((a, i) => a + i.size, 0)) + ' in this browser' : '';
+    $('i-list').replaceChildren(!ims.length ? emptyBox('No images yet. An image is kept here after its first run.') : table([['Image'], ['Size'], ['Downloaded', 'wide'], ['']],
+      ims.map((i) => el('tr', {}, el('td', { className: 'mono', textContent: i.name }), el('td', { className: 'dim', textContent: MB(i.size) }), el('td', { className: 'dim wide', textContent: new Date(i.pulled).toLocaleDateString() }),
+        el('td', { className: 'acts' }, el('button', { textContent: 'Run', onclick: () => openRun({ ref: i.name }) }), el('button', { textContent: 'Delete', className: 'bad', onclick: () => removeImage(i) }))))));
+  } else if (c) {
+    const s = stateOf(c), l = live.get(c.name), web = (s.ports || []).filter((p) => WEB.includes(p));
+    $('d-name').textContent = c.name; $('d-state').replaceChildren(el('span', { className: 'dot ' + s.state }), describe(s)); $('d-acts').replaceChildren(...actions(c));
+    for (const b of document.querySelectorAll('[data-tab]')) { b.className = b.dataset.tab === view.tab ? 'on' : ''; if (b.dataset.tab === 'web') b.disabled = !(s.state === 'running' && (s.ports || []).length);
+      if (b.dataset.tab === 'shell' || b.dataset.tab === 'files') b.disabled = c.where === 'cloud' || !READY.includes(s.state); if (b.dataset.tab === 'term') b.textContent = s.interactive === false ? 'Logs' : 'Terminal'; if (c.where === 'cloud') b.disabled = b.dataset.tab !== 'info'; }
+    const all = s.ports || [], port = l && all.includes(l.port) ? l.port : web[0] || all[0];
+    $('d-web').hidden = !(l && view.tab === 'web' && s.state === 'running'); $('d-port').hidden = all.length < 2;
+    $('d-port').replaceChildren(...all.map((p) => new Option('port ' + p, p, false, p === port))); $('d-port').onchange = () => { l.port = +$('d-port').value; drawn = ''; render(); };
+    $('d-reload').onclick = () => { try { l.frame.contentDocument.getElementById('wv-reload').click(); } catch (_) {} };
+    if (l && shown === 'frame') { try { l.frame.contentWindow.__lotShow && l.frame.contentWindow.__lotShow(view.tab, port); } catch (_) {} }
+    const r = c.where === 'cloud' && runs.get(c.run), rows = [['Image', c.image], ['Status', describe(s)], ...(c.where === 'cloud' ? [['Runs in', 'the cloud, size ' + LotPlans.SIZES[c.size || 's'].name], ['This run', r ? r.seconds + ' s, ' + dollars(r.cost) : 'not started'], ...(r && r.url ? [['Web page', el('a', { href: r.url, target: '_blank', rel: 'noreferrer', textContent: r.url })]] : [])] : [['Address', c.ip + '  (other containers started later can use the name ' + c.name + ')'], ['Ports', (s.ports || []).join(', ') || 'none known']]),
+      ['Command', c.cmd.length ? c.cmd.join(' ') : "the image's own"], ['Volumes', ((c.opts && c.opts.volumes) || []).map((v) => v.name + '  at ' + v.to).join('\n') || 'none'], ['Variables', c.env.map((e) => e.split('=')[0]).join('\n') || 'none'], ...(c.project ? [['Project', c.project + ', service ' + c.service], ['Restart', c.restart + (l && l.restarts ? ', restarted ' + l.restarts + ' times' : '')]] : []), ['Created', new Date(c.created).toLocaleString()]];
+    $('info').replaceChildren(el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { className: 'mono' }, v)])), ...(r && logText ? [el('pre', { textContent: logText })] : []));
+    if (!l && view.tab !== 'info') { view.tab = 'info'; drawn = ''; render(); }
+  }
+}
+$('n-containers').onclick = $('back').onclick = () => go('containers');
+const hubShow = () => { let h = null; try { h = JSON.parse(sessionStorage.getItem('lot.hub')); } catch (_) {} $('hub-who').textContent = h ? h.user : 'not used'; $('hub-form').hidden = !!h; $('hub-out').hidden = !h; $('hub-form').style.display = h ? 'none' : ''; };
+$('hub-form').onsubmit = (e) => { e.preventDefault(); sessionStorage.setItem('lot.hub', JSON.stringify({ user: $('hub-user').value.trim(), token: $('hub-token').value.trim() })); $('hub-token').value = ''; hubShow(); }; $('hub-out').onclick = () => { sessionStorage.removeItem('lot.hub'); hubShow(); }; hubShow();
+if (location.hash === '#account' && cloud) { history.replaceState(null, '', location.pathname + location.search); setTimeout(() => go('account')); }
+$('n-images').onclick = () => go('images'); $('n-compose').onclick = () => go('compose'); $('n-volumes').onclick = () => { go('volumes'); loadVolumes(); }; $('n-account').onclick = () => { go('account'); refreshCloud(); };
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => go('detail', view.name, b.dataset.tab);
+
+// ── Run ─────────────────────────────────────────────────────────────────────
+const TRY = [{ ref: 'nginx:alpine' }, { ref: 'redis:alpine' }, { ref: 'ubuntu' }, { ref: 'postgres:17-alpine', env: 'POSTGRES_PASSWORD=postgres', vol: 'pgdata:/var/lib/postgresql/data' }, { ref: 'python:3-alpine' }, { ref: 'node:22-alpine' }];
+const fill = (t) => { $('r-ref').value = t.ref || ''; $('r-env').value = t.env || ''; $('r-vol').value = t.vol || ''; };
+$('r-try').append(...TRY.map((t) => el('button', { type: 'button', textContent: t.ref, onclick: () => fill(t) })));
+function openRun(t = {}) { fill(t); $('r-name').value = $('r-cmd').value = $('r-err').textContent = ''; $('run').showModal(); }
+for (const b of document.querySelectorAll('[data-run]')) b.onclick = () => openRun();
+$('run').querySelector('form').onsubmit = (e) => {
+  if (e.submitter && e.submitter.value === 'cancel') return;
+  e.preventDefault();
+  try { const c = create({ ref: $('r-ref').value, name: $('r-name').value.trim(), cmd: $('r-cmd').value, env: $('r-env').value, vol: $('r-vol').value }); $('run').close(); go('detail', c.name); }
+  catch (err) { $('r-err').textContent = err.message; }
+};
+// Enter in a field must run, not press Cancel (the form's first button).
+$('run').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); $('r-go').click(); } });
+addEventListener('beforeunload', (e) => { if (live.size) e.preventDefault(); });
+render();
+</script>
+</body>
+</html>

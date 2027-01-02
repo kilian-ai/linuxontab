@@ -1,4 +1,4 @@
-# Docker in the browser: images and DockerOnTab
+# Docker in the browser: images and PodsOnTab
 
 LinuxOnTab runs ordinary linux/amd64 container images, unmodified, without Docker: one browser page per container.
 Docker's own engine does not fit: it needs namespaces and cgroups, which our kernel does not have, and one kernel per
@@ -11,9 +11,9 @@ container makes them unnecessary.
   `&noweb` (do not open the web view), `&name=`, `&ip=`, `&hosts=`.
 - In the guest: `lot-exec sh` (a shell in the container), `lot-logs -f`, `/run/lot/start` (run it again).
 
-## DockerOnTab
+## PodsOnTab
 
-`shell/dockerontab.html` runs all containers in one tab, each in a frame of its own (`wasm.html?docker=`), with one local engine and
+`shell/podsontab.html` runs all containers in one tab, each in a frame of its own (`wasm.html?docker=`), with one local engine and
 nothing to set up. Containers and their settings are listed in `localStorage` (`lot.dot.containers`).
 
 - **Containers:** run, start, stop, delete; status with download progress, exit code or error; ports and address.
@@ -94,7 +94,7 @@ Settings go through `localStorage`, not the address, because they may hold passw
 
 ## Limits
 
-- Files written outside a volume are lost when the container's page is closed or reset, or when it is stopped in DockerOnTab.
+- Files written outside a volume are lost when the container's page is closed or reset, or when it is stopped in PodsOnTab.
 - Chromium gives one page address space for 125 wasm memories, and each process in any container uses one; WordPress with MariaDB takes
   about 40. The runtime releases replaced ones at once (`release_unused_memories` in `wasm.ts`). When they run out, programs fail to start
   with "Out of memory".
