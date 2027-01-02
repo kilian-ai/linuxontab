@@ -19,8 +19,8 @@
 </head>
 <body>
 <header class="site">
-  <a class="brand" href="../../"><span>_$</span> LinuxOnTab</a>
-  <nav aria-label="PodsOnTab"><a href="../">Overview</a><a href="../quick-start/" aria-current="page">Quick start</a><a href="../manual/">Manual</a><a href="https://next.linuxontab.com/podsontab.html" data-app>Open PodsOnTab</a></nav>
+  <a class="brand" href="../"><span>_$</span> PodsOnTab</a>
+  <nav aria-label="PodsOnTab"><a href="../../">LinuxOnTab</a><a href="../">Overview</a><a href="../quick-start/" aria-current="page">Quick start</a><a href="../manual/">Manual</a><a href="https://next.linuxontab.com/podsontab.html" data-app>Open PodsOnTab</a></nav>
 </header>
 <main>
 <h1>Quick start</h1>
@@ -53,7 +53,7 @@
 <ol class="steps">
 <li><p>Run the <code>ubuntu</code> image the same way. You get a root shell.</p></li>
 <li><p>Install something from the normal Ubuntu servers:</p><div class="copy"><pre><code>clear; apt update &amp;&amp; apt install -y cowsay &amp;&amp; clear &amp;&amp; /usr/games/cowsay hello</code></pre></div><figure><a href="../img/ubuntu-apt.jpg"><img src="../img/ubuntu-apt.jpg" width="1280" height="811" alt="apt downloading package lists" loading="lazy"></a></figure></li>
-<li><p>After about a minute, the cow says hello.</p><figure><a href="../img/ubuntu-cow.jpg"><img src="../img/ubuntu-cow.jpg" width="1280" height="811" alt="The cowsay cow" loading="lazy"></a></figure></li>
+<li><p>After one to two minutes, the cow says hello.</p><figure><a href="../img/ubuntu-cow.jpg"><img src="../img/ubuntu-cow.jpg" width="1280" height="811" alt="The cowsay cow" loading="lazy"></a></figure></li>
 </ol>
 
 <h2 id="postgres">4. A database that keeps its data</h2>
@@ -62,7 +62,7 @@
 <li><p>Open <strong>Shell</strong> and start the database client:</p><div class="copy"><pre><code>psql -U postgres</code></pre></div></li>
 <li><p>Make a table with 100,000 rows and look at it:</p><div class="copy"><pre><code>create table big as select g as id, md5(g::text) as hash from generate_series(1,100000) g;
 select * from big limit 5;</code></pre></div><figure><a href="../img/postgres-table.jpg"><img src="../img/postgres-table.jpg" width="1280" height="811" alt="psql after creating 100,000 rows" loading="lazy"></a></figure></li>
-<li><p>Press <strong>Stop</strong>, then <strong>Start</strong>. You can even reload the whole browser tab first. Open <strong>Shell</strong> and <code>psql -U postgres</code> again, and count:</p><div class="copy"><pre><code>select count(*) from big;</code></pre></div><figure><a href="../img/postgres-count.jpg"><img src="../img/postgres-count.jpg" width="1280" height="811" alt="All 100,000 rows are still there" loading="lazy"></a><figcaption>The rows are still there, because they are in the volume.</figcaption></figure></li>
+<li><p>Press <strong>Stop</strong>, then <strong>Start</strong>. You can even reload the whole browser tab first. Open <strong>Shell</strong> and <code>psql -U postgres</code> again, and count:</p><div class="copy"><pre><code>select count(*) from big;</code></pre></div><figure><a href="../img/postgres-count.jpg"><img src="../img/postgres-count.jpg" width="1280" height="811" alt="All 100,000 rows are still there" loading="lazy"></a><figcaption>The rows are still there, because they are in the volume.</figcaption></figure><p>After closing or reloading the tab, the log says “database system was not properly shut down; automatic recovery in progress”. That is expected: Postgres finishes its last writes, and nothing is lost.</p></li>
 </ol>
 
 <h2 id="wordpress">5. WordPress from a Compose file</h2>

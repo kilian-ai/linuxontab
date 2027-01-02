@@ -236,14 +236,14 @@
   <!-- masthead -->
   <div class="masthead">
     <div class="brand mono"><span class="sig">_$</span> LinuxOnTab</div>
-    <div class="meta mono"><a href="https://linuxontab.com/" target="_blank" rel="noopener">← linuxontab.com</a> &nbsp;·&nbsp; <a href="https://next.linuxontab.com/" target="_blank" rel="noopener">Boot the preview →</a> &nbsp;·&nbsp; <a href="https://next.linuxontab.com/console.html" target="_blank" rel="noopener">Console</a></div>
+    <div class="meta mono"><a href="https://linuxontab.com/">← linuxontab.com</a> &nbsp;·&nbsp; <a href="https://linuxontab.com/shell/">1.0 shell</a> &nbsp;·&nbsp; <a href="https://linuxontab.com/pods/">PodsOnTab</a> &nbsp;·&nbsp; <a href="https://linuxontab.com/packages/">2.0 packages</a> &nbsp;·&nbsp; <a href="https://linuxontab.com/changelog/">Changelog</a> &nbsp;·&nbsp; <a href="https://next.linuxontab.com/" target="_blank" rel="noopener">Boot the preview →</a></div>
   </div>
 
   <!-- hero -->
   <section class="hero">
     <span class="kicker eyebrow mono"><span class="dot"></span> Release &nbsp;/&nbsp; 2.0 Technical Preview</span>
-    <h1>We deleted the <span class="strike">x86 emulator</span>.</h1>
-    <p class="lede">For two years, LinuxOnTab booted a real x86 kernel inside an emulated CPU. <b>2.0 throws the CPU emulator out.</b> <span class="q">We compiled the Linux kernel <i>itself</i> to WebAssembly — and now your programs are native wasm too.</span></p>
+    <h1>The kernel is no longer <span class="strike">emulated</span>.</h1>
+    <p class="lede">LinuxOnTab 1.0 boots a real x86 kernel inside an emulated CPU. <b>2.0 has no emulated PC.</b> <span class="q">We compiled the Linux kernel <i>itself</i> to WebAssembly — and now your programs are native wasm too.</span></p>
 
     <div class="term">
       <div class="bar mono">
@@ -269,13 +269,13 @@
       <div class="card old">
         <span class="tag mono">1.0 · today's stable</span>
         <h3>x86, emulated</h3>
-        <p>Your browser runs <b>v86</b>, a full x86 CPU emulator. Inside it, a real x86 Linux kernel boots Alpine. Every instruction is x86 machine code, interpreted in the tab.</p>
+        <p>Your browser runs <b>v86</b>, which emulates a whole 32-bit x86 PC. Inside it, a real x86 Linux kernel boots Alpine. Every instruction is x86 machine code, interpreted in the tab.</p>
         <div class="stack mono"><span class="chip">v86</span><span class="chip">x86 kernel</span><span class="chip">Alpine · apk</span></div>
       </div>
       <div class="card new">
         <span class="tag mono">2.0 · the preview</span>
         <h3>WebAssembly, native</h3>
-        <p>No CPU emulator. The <b>Linux 6.1 kernel is compiled to wasm32</b>, and programs are compiled to wasm too. Your browser runs them directly; syscalls hit the wasm kernel — one Web Worker per process.</p>
+        <p>No CPU emulator. The <b>Linux 7.1 kernel is compiled to wasm32</b>, and programs are compiled to wasm too. Your browser runs them directly; syscalls hit the wasm kernel — one Web Worker per process.</p>
         <div class="stack mono"><span class="chip">wasm kernel</span><span class="chip">no x86</span><span class="chip">BusyBox · musl</span></div>
       </div>
     </div>
@@ -345,7 +345,7 @@
     <span class="eyebrow mono">Under the hood</span>
     <h2>What makes 2.0 possible.</h2>
     <div class="pillars">
-      <div class="pillar"><h4>Kernel → WebAssembly</h4><p>Linux 6.1 built as a <span class="mono">.wasm</span> module. No x86 layer between your program and the kernel.</p></div>
+      <div class="pillar"><h4>Kernel → WebAssembly</h4><p>Linux 7.1 built as a <span class="mono">.wasm</span> module. No x86 layer between your program and the kernel.</p></div>
       <div class="pillar"><h4>Real processes</h4><p><span class="mono">fork()</span> and <span class="mono">vfork()</span> via an asyncify thunk; one Web Worker per task, single CPU token.</p></div>
       <div class="pillar"><h4>Real terminals</h4><p>Pseudo-terminals (<span class="mono">/dev/pts</span>), ncursesw, and <span class="mono">TERM=xterm-256color</span> — so full-screen TUIs actually render.</p></div>
       <div class="pillar"><h4>Self-hosting toolchain</h4><p>Clang, wasm-ld and wasm-opt run in the guest. LinuxOnTab can build the programs it ships.</p></div>
@@ -356,19 +356,20 @@
 
   <!-- comparison -->
   <section class="sec">
-    <span class="eyebrow mono">1.0 vs 2.0</span>
+    <span class="eyebrow mono">1.0, 2.0 and 3.0</span>
     <h2>Where each one fits.</h2>
-    <p class="intro">2.0 is a technical preview and 1.0 stays the stable default — they're different tools, and for now both live at linuxontab.com.</p>
+    <p class="intro">1.0 stays the stable default. 2.0 is a technical preview. 3.0 is 2.0 plus kx86, which runs unmodified 64-bit x86 Linux programs; it is what PodsOnTab runs on.</p>
     <div class="tablewrap">
       <table>
-        <thead><tr><th></th><th class="v1">1.0 · v86</th><th class="v2">2.0 · wasm</th></tr></thead>
+        <thead><tr><th></th><th class="v1">1.0 · v86</th><th class="v2">2.0 · wasm</th><th class="v2">3.0 · PodsOnTab</th></tr></thead>
         <tbody>
-          <tr><td class="k">Engine</td><td>x86 CPU emulator (v86)</td><td class="new">Kernel compiled to wasm — no emulation</td></tr>
-          <tr><td class="k">Programs</td><td>x86 binaries, from Alpine <span class="mono">apk</span></td><td class="new">Native wasm binaries (musl)</td></tr>
-          <tr><td class="k">Userland</td><td>Alpine Linux</td><td class="new">BusyBox + musl libc</td></tr>
-          <tr><td class="k">Syscalls</td><td>into an emulated x86 kernel</td><td class="new">straight to the wasm kernel</td></tr>
-          <tr><td class="k">Best for</td><td>the widest package set, today</td><td class="new">closer to the metal, lighter, the future</td></tr>
-          <tr><td class="k">Status</td><td><span class="badge stable">Stable · default</span></td><td><span class="badge preview">Technical preview</span></td></tr>
+          <tr><td class="k">Engine</td><td>v86 emulates a 32-bit x86 PC</td><td class="new">Kernel compiled to wasm, not emulated</td><td class="new">2.0’s kernel, plus kx86 for x86-64 programs</td></tr>
+          <tr><td class="k">Programs</td><td>x86 binaries, from Alpine <span class="mono">apk</span></td><td class="new">Native wasm binaries (musl)</td><td class="new">Unmodified programs from container images</td></tr>
+          <tr><td class="k">Userland</td><td>Alpine Linux</td><td class="new">BusyBox + musl libc</td><td class="new">whatever the image contains</td></tr>
+          <tr><td class="k">Syscalls</td><td>into an emulated x86 kernel</td><td class="new">straight to the wasm kernel</td><td class="new">through kx86 to the wasm kernel</td></tr>
+          <tr><td class="k">Best for</td><td>the widest package set, today</td><td class="new">closer to the metal, lighter</td><td class="new">container images and Compose projects</td></tr>
+          <tr><td class="k">Status</td><td><span class="badge stable">Stable · default</span></td><td><span class="badge preview">Technical preview</span></td><td><span class="badge preview">Technical preview</span></td></tr>
+          <tr><td class="k">Start here</td><td><a href="https://linuxontab.com/shell/">linuxontab.com/shell</a></td><td class="new"><a href="https://next.linuxontab.com/">next.linuxontab.com</a></td><td class="new"><a href="https://linuxontab.com/pods/">linuxontab.com/pods</a></td></tr>
         </tbody>
       </table>
     </div>
@@ -389,7 +390,7 @@
   <section class="sec">
     <div class="band">
       <h2>Boot the future in a tab.</h2>
-      <p>No install, no server, no Docker — and now, no emulator. Open 2.0, type <span class="mono">mc</span>, and watch a real file manager paint itself in your browser.</p>
+      <p>No install, no server, and a kernel that runs as WebAssembly. Open 2.0, type <span class="mono">mc</span>, and watch a real file manager paint itself in your browser.</p>
       <div class="cta" style="justify-content:center">
         <a class="btn primary mono" href="https://next.linuxontab.com/" target="_blank" rel="noopener">Launch 2.0 preview</a>
         <a class="btn ghost mono" href="https://next.linuxontab.com/console.html" target="_blank" rel="noopener">Open the console</a>
@@ -402,6 +403,8 @@
   <footer class="wrap">
     <div class="flinks mono">
       <a href="https://linuxontab.com/" target="_blank" rel="noopener">linuxontab.com</a>
+      <a href="https://linuxontab.com/pods/">PodsOnTab</a>
+      <a href="https://linuxontab.com/changelog/">Changelog</a>
       <a href="https://next.linuxontab.com/" target="_blank" rel="noopener">Boot 2.0</a>
       <a href="https://next.linuxontab.com/console.html" target="_blank" rel="noopener">Console</a>
       <a href="https://github.com/kilian-ai/linuxontab" target="_blank" rel="noopener">GitHub</a>
@@ -419,7 +422,7 @@
   var lines = [
     {t:'$ ', c:'p', b:'linuxontab --boot 2.0', nl:true},
     {t:'[ 0.00 ] ', c:'g', b:'starting LinuxOnTab 2.0 (wasm32)', nl:true},
-    {t:'[ 0.01 ] ', c:'g', b:'kernel: Linux 6.1 compiled to WebAssembly ', em:'— no x86 emulation', nl:true},
+    {t:'[ 0.01 ] ', c:'g', b:'kernel: Linux 7.1 compiled to WebAssembly ', em:'— not emulated', nl:true},
     {t:'[ 0.38 ] ', c:'g', b:'userland: BusyBox + musl · ncurses · ptys · real fork()', nl:true},
     {t:'[ 0.51 ] ', c:'g', b:'net: WispSlirp up · fs: overlay restored', nl:true},
     {t:'[ ok ]   ', c:'ok', b:'welcome. try: ', mono:'mc · tmux · nano · python3 · clang', nl:true},

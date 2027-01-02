@@ -40,6 +40,7 @@
 </head>
 <body>
 <header>
+  <a href="/" style="color:#8b949e;text-decoration:none;font-size:13px;">← LinuxOnTab</a>
   <h1>~/public</h1>
   <span class="code" id="code-label">—</span>
   <input id="code-input" placeholder="CODE" maxlength="8" autocomplete="off">
@@ -55,7 +56,7 @@
   <section>
     <div class="empty" id="empty">
       <div>No file selected</div>
-      <div>Pick a file from the list on the left.</div>
+      <div id="empty-hint">Open this page with the code your tab shows, for example <code>/viewer/?code=ABCD</code>, or type the code above.</div>
     </div>
     <iframe id="preview" hidden></iframe>
   </section>
@@ -279,7 +280,7 @@ function connect(code) {
   previewEl.hidden = true;
   previewEl.src = "about:blank";
   emptyEl.hidden = false;
-  codeLabel.textContent = code;
+  codeLabel.textContent = code; $("#empty-hint").textContent = "Pick a file from the list on the left.";
   codeInput.value = code;
   // Update URL hash so it's shareable.
   const hash = `#/viewer?code=${code}`;

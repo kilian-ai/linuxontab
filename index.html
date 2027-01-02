@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 
-<title>LinuxOnTab — Real Linux in your browser. No install, no server, no Docker.</title>
-<meta name="description" content="LinuxOnTab boots a real x86 Linux kernel and Alpine userland inside a browser tab using WebAssembly and the v86 emulator. A local-first, zero-install Linux terminal — a lightweight Docker alternative for sandboxes, demos, teaching, and disposable shells.">
-<meta name="keywords" content="linux in browser, browser linux, linux terminal online, v86, webassembly linux, wasm linux, x86 emulator browser, alpine linux browser, docker alternative, local-first linux, in-browser linux, online linux terminal, web linux shell, browser sandbox, virtual machine browser, linux emulator, serverless linux, offline linux terminal, linux on tab, linuxontab">
+<title>LinuxOnTab — Real Linux in your browser tab. No install, no server.</title>
+<meta name="description" content="LinuxOnTab boots a real x86 Linux kernel and Alpine userland inside a browser tab using WebAssembly and the v86 emulator. A local-first, zero-install Linux terminal for sandboxes, demos, teaching, and disposable shells. PodsOnTab runs container images the same way.">
+<meta name="keywords" content="linux in browser, browser linux, linux terminal online, v86, webassembly linux, wasm linux, x86 emulator browser, alpine linux browser, container images in browser, podsontab, local-first linux, in-browser linux, online linux terminal, web linux shell, browser sandbox, virtual machine browser, linux emulator, serverless linux, offline linux terminal, linux on tab, linuxontab">
 <meta name="author" content="LinuxOnTab">
 <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
 <meta name="theme-color" content="#0b0d10">
@@ -17,7 +17,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="LinuxOnTab">
 <meta property="og:title" content="LinuxOnTab — Real Linux in your browser tab">
-<meta property="og:description" content="A real x86 Linux kernel + Alpine userland, booted inside a browser tab via WebAssembly. Zero install. Zero server. A local-first Docker alternative for instant, disposable Linux shells.">
+<meta property="og:description" content="A real x86 Linux kernel + Alpine userland, booted inside a browser tab via WebAssembly. Zero install. Zero server. Instant, disposable, local-first Linux shells.">
 <meta property="og:url" content="https://linuxontab.com/">
 <meta property="og:image" content="https://linuxontab.com/og.png">
 <meta property="og:image:width" content="1200">
@@ -27,7 +27,7 @@
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="LinuxOnTab — Real Linux in your browser tab">
-<meta name="twitter:description" content="A real x86 Linux kernel + Alpine userland inside a browser tab. WebAssembly + v86. Zero install. A local-first Docker alternative.">
+<meta name="twitter:description" content="A real x86 Linux kernel + Alpine userland inside a browser tab. WebAssembly + v86. Zero install, local-first.">
 <meta name="twitter:image" content="https://linuxontab.com/og.png">
 
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230b0d10'/%3E%3Ctext x='8' y='42' font-family='ui-monospace,Menlo,monospace' font-size='28' fill='%234ade80'%3E_%24%3C/text%3E%3C/svg%3E">
@@ -39,7 +39,7 @@
   "@type": "WebApplication",
   "name": "LinuxOnTab",
   "url": "https://linuxontab.com/",
-  "description": "Real x86 Linux kernel + Alpine userland running inside a browser tab via WebAssembly and the v86 emulator. Zero-install, local-first, Docker alternative.",
+  "description": "Real x86 Linux kernel + Alpine userland running inside a browser tab via WebAssembly and the v86 emulator. Zero-install, local-first.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Any (runs in any modern web browser)",
   "browserRequirements": "Requires a modern browser with WebAssembly support",
@@ -55,7 +55,7 @@
     "Nostr-backed public-folder social layer",
     "Works offline once cached"
   ],
-  "keywords": "linux in browser, webassembly, v86, x86 emulator, docker alternative, local-first, alpine linux, in-browser terminal"
+  "keywords": "linux in browser, webassembly, v86, x86 emulator, containers in browser, local-first, alpine linux, in-browser terminal"
 }
 </script>
 
@@ -75,10 +75,10 @@
     },
     {
       "@type": "Question",
-      "name": "How is this different from Docker?",
+      "name": "Can it run container images?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Docker requires a daemon, kernel privileges, and a host install. LinuxOnTab runs entirely inside a browser tab using WebAssembly. There is nothing to install, nothing to update, and nothing to clean up. Tabs are disposable; close the tab and the VM is gone. For ephemeral sandboxes, demos, teaching, and disposable shells, LinuxOnTab is a lightweight Docker alternative."
+        "text": "The LinuxOnTab shell gives you a Linux, not containers. To run container images in a browser tab, use PodsOnTab, which is part of LinuxOnTab: it runs ordinary images from Docker Hub and Compose projects with nothing to install. For production builds and heavy work, Docker on a computer is faster."
       }
     },
     {
@@ -150,7 +150,11 @@
   .announce .go { color:var(--accent); font-weight:600; white-space:nowrap; }
   .cta.v2 { background:transparent; color:var(--accent); border:1px solid #2c6b47; }
   .cta.v2:hover { background:#0f1a15; border-color:var(--accent); }
-  .cta.v2 .v2tag { background:var(--accent); color:#0b0d10; font-weight:700; font-size:11px; letter-spacing:.4px; padding:1px 7px; border-radius:999px; }
+  .cta-note { margin:14px auto 0; color:var(--mut); font-size:14px; }
+  .ways { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; max-width:760px; margin:28px auto 0; text-align:left; }
+  .way { display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:18px 20px; border:1px solid var(--line); border-radius:12px; background:#0f1317; color:var(--fg); }
+  .way:hover { text-decoration:none; border-color:var(--accent); } .way strong { font-size:17px; } .way span:not(.v2tag) { color:#c4cad2; font-size:14px; line-height:1.5; } .way em { font-style:normal; color:var(--accent); font-weight:600; font-size:14px; margin-top:auto; }
+  .v2tag { background:var(--accent); color:#0b0d10; font-weight:700; font-size:11px; letter-spacing:.4px; padding:1px 7px; border-radius:999px; }
   .badges a.badge-notify { color:var(--mut); border-bottom:1px dashed var(--line); padding-bottom:1px; transition:color .15s; }
   .badges a.badge-notify:hover { color:var(--accent); text-decoration:none; border-bottom-color:var(--accent); }
   section { padding:56px 24px; border-bottom:1px solid var(--line); }
@@ -205,6 +209,7 @@
     .hero { padding:44px 20px 36px; }
     section { padding:40px 20px; }
   }
+  code { overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
@@ -213,7 +218,7 @@
      https://next.linuxontab.com/, linked from that page). -->
 <a class="announce" href="/2.0/" target="_blank" rel="noopener">
   <span class="tag">NEW · 2.0</span>
-  We deleted the x86 emulator — the Linux kernel is now native WebAssembly.
+  The kernel is no longer emulated: Linux itself is compiled to WebAssembly.
   <span class="go">Try the preview →</span>
 </a>
 
@@ -222,30 +227,30 @@
   <nav>
     <a href="#what">What</a>
     <a href="#features">Features</a>
-    <a href="#vs-docker">vs Docker</a>
-    <a href="./pods/">Docker images</a>
+    <a href="./pods/">PodsOnTab</a>
+    <a href="#compare">Compare</a>
     <a href="#quickstart">Quickstart</a>
     <a href="#faq">FAQ</a>
-    <a href="./packages/">Packages</a>
+    <a href="./packages/">2.0 packages</a>
     <a href="./changelog/">Changelog</a>
     <a href="https://github.com/kilian-ai/linuxontab" rel="noopener" target="_blank">GitHub</a>
   </nav>
 </header>
 
 <section class="hero">
-  <h1><span class="glyph">_$</span> Real Linux. In a browser tab. <br>No install. No server. No Docker.</h1>
+  <h1><span class="glyph">_$</span> Real Linux. In a browser tab. <br>No install. No server.</h1>
   <p class="lead">
-    LinuxOnTab boots a real x86 Linux kernel and Alpine userland inside your browser using
-    <strong>WebAssembly</strong> and the <strong>v86</strong> emulator. A zero-install,
-    local-first, in-browser Linux terminal — a lightweight Docker alternative for instant
-    sandboxes, teaching, demos, and disposable shells.
+    A Linux machine that runs on your computer, inside the page: for instant sandboxes,
+    teaching, demos, and disposable shells. Three ways in: the stable shell, the faster
+    2.0 preview, and PodsOnTab for container images.
   </p>
   <div class="cta-row">
-    <a class="cta" href="./shell/?pip=1&amp;pipx=20&amp;pipy=50&amp;pipw=600&amp;piph=400&amp;browser=https://linuxontab.com">Launch Linux (in window) →</a>
-    <a class="cta secondary" href="./shell/" target="_blank" rel="noopener">Launch Linux (new tab)</a>
-    <a class="cta v2" href="/2.0/" target="_blank" rel="noopener"><span class="v2tag">2.0</span> Try the WebAssembly preview →</a>
-    <a class="cta v2" href="./pods/"><span class="v2tag">NEW</span> Run Docker images →</a>
-    <a class="cta secondary" href="#what">How it works</a>
+    <a class="cta" href="./shell/">Launch Linux →</a>
+  </div>
+  <p class="cta-note">The stable shell, 1.0: a 32-bit x86 PC with Alpine Linux. <a href="./shell/?pip=1&amp;pipx=20&amp;pipy=50&amp;pipw=600&amp;piph=400&amp;browser=https://linuxontab.com">Open it in a window over this page</a> or read <a href="#what">how it works</a>.</p>
+  <div class="ways">
+    <a class="way" href="/2.0/"><span class="v2tag">2.0 preview</span><strong>The WebAssembly kernel</strong><span>Linux 7.1 itself compiled to WebAssembly. Boots faster, and runs mc, tmux, Python and clang.</span><em>Try 2.0 →</em></a>
+    <a class="way" href="./pods/"><span class="v2tag">NEW · 3.0 preview</span><strong>PodsOnTab: run container images</strong><span>Start nginx, Postgres or a whole Compose project in a tab. Images come from Docker Hub.</span><em>Open the guide →</em></a>
   </div>
   <div class="badges">
     <span>Real x86 kernel</span>
@@ -301,18 +306,18 @@
     <li><strong>Teaching Linux.</strong> Hand a student a URL. They get a real shell, a real kernel, a real <code>man</code> page — no SSH keys, no cloud accounts, no install.</li>
     <li><strong>Demos and reproducers.</strong> Share a snapshot URL that boots straight into the broken state. Reviewers don't need to clone anything.</li>
     <li><strong>Local-first dev environment.</strong> Run a small server (<code>python3 -m http.server</code>, a static site, a tiny API) and expose it via the tunnel CDN.</li>
-    <li><strong>Lightweight Docker alternative.</strong> When you'd reach for <code>docker run -it alpine sh</code> just to get a quick shell — open a tab instead.</li>
+    <li><strong>A quick shell without installing anything.</strong> When you only need a Linux prompt for two minutes, open a tab. To run container images, use <a href="./pods/">PodsOnTab</a>.</li>
     <li><strong>Self-host a public folder.</strong> Drop files in <code>~/public</code>, share <code>linuxontab.com/viewer/?code=XXXX</code>.</li>
     <li><strong>Air-gapped tinkering.</strong> Boot once with a network connection, save a snapshot, then keep working from a plane / cafe / sealed environment.</li>
   </ul>
 </section>
 
-<section id="vs-docker" class="container">
-  <h2>LinuxOnTab vs Docker vs cloud shells</h2>
-  <p>For ephemeral, browser-side Linux work, LinuxOnTab and Docker are not really competitors — they cover different ground. Here's the rough split:</p>
+<section id="compare" class="container"><a id="vs-docker"></a>
+  <h2>Compared with containers and cloud shells</h2>
+  <p>This compares the LinuxOnTab shell with containers on your own computer and with a rented machine. For containers in the browser, see how <a href="./pods/">PodsOnTab</a> compares.</p>
   <table>
     <thead>
-      <tr><th></th><th>LinuxOnTab</th><th>Docker</th><th>Cloud shell (e.g. SSH VM)</th></tr>
+      <tr><th></th><th>LinuxOnTab shell</th><th>Containers on your computer</th><th>Cloud shell (e.g. SSH VM)</th></tr>
     </thead>
     <tbody>
       <tr><td>Install required</td>                <td class="yes">No</td>      <td class="no">Yes (daemon)</td><td class="no">No (but account needed)</td></tr>
@@ -327,9 +332,8 @@
     </tbody>
   </table>
   <p style="margin-top:16px; color:var(--mut); font-size:14px;">
-    Verdict: LinuxOnTab is a <em>complement</em> to Docker, not a replacement for it.
-    For one-off shells, demos, and "I just need a Linux box for two minutes," it is
-    dramatically faster and lighter than spinning up a container or a VM.
+    In short: for one-off shells, demos, and "I just need a Linux box for two minutes,"
+    a tab is the least work. For production builds and heavy work, use containers on a computer or a server.
   </p>
 </section>
 
@@ -387,7 +391,8 @@
 </section>
 
 <section id="quickstart" class="container">
-  <h2>Quickstart</h2>
+  <h2>Quickstart: SSH into the stable shell</h2>
+  <p>For containers, see the <a href="./pods/quick-start/">PodsOnTab quick start</a>.</p>
 
   <h3 style="margin-top:0; font-size:16px; color:var(--fg);">1. Boot &amp; set a password</h3>
   <p><a href="./shell/">Launch the shell</a> and wait for the Alpine login prompt. Then set a root password and install the tools you'll need:</p>
@@ -474,8 +479,13 @@ curl https://linuxontab-tunnel.fly.dev/port/status?code=ARXN</code></pre>
   </details>
 
   <details>
-    <summary>Is it a Docker alternative?</summary>
-    <p>For ephemeral browser-side shells: yes. LinuxOnTab gives you a disposable Linux box without a daemon, an install, or a cleanup step. For reproducible production builds and image distribution, stick with Docker — the two are complementary.</p>
+    <summary>Can it run container images?</summary>
+    <p>Yes, with <a href="./pods/">PodsOnTab</a>. It runs ordinary images from Docker Hub and Compose projects in a browser tab. It is slower than Docker on a computer, because it emulates the processor, so use it for trying, learning and small apps.</p>
+  </details>
+
+  <details>
+    <summary>Which versions are there?</summary>
+    <p><strong>1.0</strong> (stable, <a href="./shell/">/shell</a>) emulates a whole 32-bit x86 PC with v86. <strong>2.0</strong> (preview, <a href="/2.0/">next.linuxontab.com</a>) is the Linux 7.1 kernel itself compiled to WebAssembly, with programs compiled the same way. <strong>3.0</strong> (preview) is 2.0 plus kx86, which runs unmodified 64-bit x86 Linux programs. <a href="./pods/">PodsOnTab</a> is built on it.</p>
   </details>
 
   <details>
@@ -526,10 +536,12 @@ curl https://linuxontab-tunnel.fly.dev/port/status?code=ARXN</code></pre>
     <a href="https://webassembly.org/" rel="noopener">WebAssembly</a>.
     Static site, open stack, local-first.
   </div>
+  <div style="margin-top:8px;">LinuxOnTab and PodsOnTab are not affiliated with Docker, Inc. Docker is a trademark of Docker, Inc.</div>
   <div style="margin-top:8px;">
     <a href="./shell/">Launch shell</a> ·
     <a href="./viewer/">Public viewer</a> ·
-    <a href="./packages/">Packages</a> ·
+    <a href="./pods/">PodsOnTab</a> ·
+    <a href="./packages/">2.0 packages</a> ·
     <a href="./changelog/">Changelog</a> ·
     <a href="https://github.com/kilian-ai/linuxontab" rel="noopener" target="_blank">GitHub</a> ·
     <a href="https://github.com/copy/v86" rel="noopener">v86</a> ·

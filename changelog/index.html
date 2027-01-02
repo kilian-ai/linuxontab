@@ -46,6 +46,7 @@
   footer.site { padding:30px 24px 50px; color:var(--mut); font-size:13px; text-align:center; border-top:1px solid var(--line); }
   footer.site a { color:var(--mut); }
   footer.site a:hover { color:var(--fg); }
+  code { overflow-wrap:anywhere; }
 </style>
 </head>
 <body>
@@ -55,6 +56,8 @@
   <nav>
     <a href="/">Home</a>
     <a href="/shell/">Shell</a>
+    <a href="/2.0/">2.0</a>
+    <a href="/pods/">PodsOnTab</a>
     <a href="/changelog/">Changelog</a>
     <a href="https://github.com/kilian-ai/linuxontab" rel="noopener">GitHub</a>
   </nav>
@@ -62,7 +65,30 @@
 
 <main class="container">
   <h1>Changelog</h1>
-  <p class="lead">Release notes for LinuxOnTab. The shell page is a static site over GitHub Pages — every commit on <code>main</code> goes live within a minute.</p>
+  <p class="lead">Release notes for LinuxOnTab.</p>
+
+  <p>There are three versions. <strong>1.0</strong> is the stable shell. <strong>2.0</strong> and <strong>3.0</strong> are previews at next.linuxontab.com. The entries v0.1 to v0.4 below are the early releases of 1.0.</p>
+
+  <article class="release">
+    <h2>3.0 preview — PodsOnTab and kx86</h2>
+    <div class="date">2027-01-01</div>
+    <ul>
+      <li><span class="tag">feat</span><strong><a href="/pods/">PodsOnTab</a></strong>: run container images and Compose projects in a browser tab, with logs, a shell, files, web pages and volumes. Images come from Docker Hub and other registries.</li>
+      <li><span class="tag">feat</span><strong>kx86</strong>: our emulator for 64-bit x86 programs. It translates them to WebAssembly while they run, on top of 2.0’s kernel. 3.0 means 2.0 plus kx86.</li>
+      <li><span class="tag">feat</span>A <a href="/pods/quick-start/">quick start</a> and a <a href="/pods/manual/">manual</a> with a screenshot for every step.</li>
+      <li><span class="tag fix">fix</span>Less memory per container on an iPhone. A container that finds no memory says so, and the app offers to reload the tab.</li>
+    </ul>
+  </article>
+
+  <article class="release">
+    <h2>2.0 preview — The Linux kernel as WebAssembly</h2>
+    <div class="date">2026-08-11, kernel 7.1 since 2026-09</div>
+    <ul>
+      <li><span class="tag">feat</span>The Linux kernel itself is compiled to WebAssembly, so there is no emulated PC. It started with Linux 6.1 and now runs Linux 7.1. See <a href="/2.0/">what changed</a>.</li>
+      <li><span class="tag">feat</span>Programs compiled to WebAssembly, installed with <code>apk</code>: see the <a href="/packages/">2.0 packages</a>.</li>
+      <li><span class="tag">feat</span>A graphical desktop, web servers, Python, Rust and clang in the tab.</li>
+    </ul>
+  </article>
 
   <article class="release">
     <h2>v0.4 — Overlays, automation, &amp; URL-driven launches</h2>
