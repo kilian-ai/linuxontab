@@ -119,11 +119,11 @@
     };
     // From our own cache or the mirror if they have exactly this; r.from is then where the layers come from too.
     const fetchIt = async (digest) => {
-      for (const at of [r.cache, r.mirror]) if (at) try { const x = await ask(digest, at); r.from = at; return x; } catch (_) { r.from = ''; }
+      for (const at of [r.cache, r.mirror]) if (at) try { const x = await ask(digest, at); r.from = at; return x; } catch (_) { r.from = ''; if (at === r.cache) r.cache = ''; }
       return ask(digest);
     };
     let want = r.digest, m;
-    if (!want && r.cache) try { m = await ask(r.tag, r.cache); r.from = r.cache; } catch (_) { r.cache = ''; }      // no cache here, or not in it
+    if (!want && r.cache) try { m = await ask(r.tag, r.cache); r.from = r.cache; } catch (_) {}      // no cache here, or it could not look the tag up: then ask it by checksum below
     if (!m && !want && r.mirror) {
       try { want = (await c.get(r.api + '/manifests/' + r.tag, { Accept: ACCEPT }, undefined, 'HEAD')).headers.get('docker-content-digest') || ''; }
       catch (e) { if (!e.busy) throw e; m = await ask(r.tag, r.mirror).catch(() => { throw e; }); r.from = r.mirror; }

@@ -36,7 +36,7 @@ ok(r.status === 200 && r.b.equals(one.idx) && r.headers.get('x-lot-from') === 'm
 w.log.length = 0; r = await w.get(L + 'manifests/latest'); ok(r.headers.get('x-lot-from') === 'cache' && !w.log.length, 'second time asks nobody');
 w.clock += 6 * 60e3; w.tag = two; r = await w.get(L + 'manifests/latest'); await w.settle(); ok(r.b.equals(two.idx), 'a moved tag is noticed after five minutes');
 w.clock += 6 * 60e3; w.hub = '429'; r = await w.get(L + 'manifests/latest'); ok(r.status === 200 && r.b.equals(two.idx), 'Docker Hub busy: last version seen');
-ok((await w.get('library/other/manifests/latest')).status === 503, 'busy and never seen: page goes its own way');
+ok((await w.get('library/other/manifests/latest')).status === 503, 'busy and never seen: page goes its own way'); w.log.length = 0; await w.get('library/other/manifests/latest'); ok(!w.log.length, 'a refusal is remembered'); w.clock += 11 * 60e3; w.hub = 'ok'; ok((await w.get('library/other/manifests/latest')).status === 200, 'for ten minutes');
 
 w = world(); r = await w.get(L + 'blobs/' + sha(big), { range: 'bytes=0-4194303' }); const r2 = await w.get(L + 'blobs/' + sha(big), { range: 'bytes=4194304-8388607' }); ok(r.status === 206 && r.b.equals(big.subarray(0, 4194304)) && r2.b.equals(big.subarray(4194304, 8388608)), 'ranges on first use');
 await w.settle(); ok(w.from('store', (x) => !x.range) === 1 && w.store.get('blobs/' + sha(big)).b.equals(big), 'stored once'); ok(w.log.every((x) => x.at !== 'store' || !x.auth), 'no token for the storage host');
@@ -58,6 +58,7 @@ const pull = async (p, ref = 'nginx', auth) => { const resolved = await O.resolv
   const w = world(), p = page(w); w.relay = async () => { throw new Error('the relay was used'); }; const im = await pull(p); ok(im.digest === sha(one.man) && p.log.every((u) => u.startsWith(SITE)), 'the page pulls without the relay');
   const o = world(); const asked = []; o.relay = async (url, { headers, method }) => { asked.push(url); const ref = url.split('/').pop(), b = ref === 'latest' ? one.idx : have.get(ref); return new Response(method === 'HEAD' ? null : b, { headers: { 'docker-content-digest': sha(b) } }); };
   ok((await pull(page(o, () => true))).digest === sha(one.man) && asked.some((u) => /mirror/.test(u)), 'cache down: mirror through the relay'); asked.length = 0; ok((await pull(page(o, (u) => /blobs/.test(u)))).digest === sha(one.man) && asked.some((u) => /blobs/.test(u)), 'layers missing in the cache');
+  const q = world({ hub: '429' }); asked.length = 0; q.relay = o.relay; const pq = page(q); ok((await pull(pq)).digest === sha(one.man) && asked.length === 1 && /hub|registry-1/.test(asked[0]) && pq.log.filter((u) => u.startsWith(SITE)).length > 3, 'Docker Hub refuses the cache: the page looks the tag up, the rest comes from the cache');
   const mine = page(o); await pull(mine, 'me/app', { user: 'me', token: 't' }).catch(() => {}); ok(!mine.log.some((u) => u.startsWith(SITE)), 'signed in with an own account: our cache is not told'); const gh = page(o); await O.resolve('ghcr.io/a/b', { http: gh.http, cache: SITE }).catch(() => {}); ok(!gh.log.some((u) => u.startsWith(SITE)), 'other registries: not through the cache');
 }
 console.log('image cache:', n, 'checks,', bad, 'bad'); process.exit(bad ? 1 : 0);

@@ -129,6 +129,7 @@ uses the mirror through the relay, as it does whenever the cache fails.
 - Optional shared Docker account, for images the mirror lacks: `npx wrangler pages secret put DOCKERHUB_USER` and `DOCKERHUB_TOKEN` (an access token that can only read public repositories). It is used only for the one request Docker Hub counts, after an anonymous look has shown that the image is public.
 - Private images and pulls with somebody's own Docker Hub account never touch it. Checksums are checked by R2 and again in the page.
 - It answers only requests that a browser marks as coming from our own pages. A program can fake that mark, so add a Cloudflare rate limit rule for `/oci/*` if it gets misused.
+- Docker Hub often refuses tag lookups from Cloudflare's shared addresses (429, shown in the `x-lot-hub` header). The page then looks the tag up through the relay, a few kilobytes that Docker Hub does not count, and asks the cache by checksum.
 - Only Docker Hub images; other registries still go through the relay. Layers over 2 GiB are passed on but not kept.
 
 Tests: `node tools/image-cache-test.mjs`. In Cloudflare's local runtime: `npx wrangler pages dev public --r2 IMAGES`, with `--compatibility-date` if the installed runtime is older than the one in `wrangler.jsonc`.
