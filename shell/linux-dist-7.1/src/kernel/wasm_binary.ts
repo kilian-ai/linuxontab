@@ -4,6 +4,8 @@
 // the memory's limits. Those live in the module's import section, so read the
 // small part of the binary format that is needed to recover them.
 
+import { new_bytes } from "./wasm.ts";
+
 export interface WasmMemoryType {
   address: "i32" | "i64";
   minimum: bigint;
@@ -354,7 +356,7 @@ export function export_stack_pointer(module: Uint8Array, name: string): Uint8Arr
     0x00, // index 0: __stack_pointer
   ];
   const header = [0x07, ...leb_u32(new_body.length)];
-  const out = new Uint8Array(module.length - (exports.end - exports.start) + header.length + new_body.length);
+  const out = new_bytes(module.length - (exports.end - exports.start) + header.length + new_body.length);
   out.set(module.subarray(0, exports.start), 0);
   out.set(header, exports.start);
   out.set(new_body, exports.start + header.length);

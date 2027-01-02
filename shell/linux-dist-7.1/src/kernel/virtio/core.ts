@@ -3,7 +3,7 @@
 import { Struct, U16LE, U32LE, U64LE } from "@lowland/bytes";
 import { getMachinePlugin, type MachinePlugin, type MachinePluginProvider } from "../plugin.ts";
 import { assert } from "../util.ts";
-import type { Imports } from "../wasm.ts";
+import { clone_bytes, type Imports } from "../wasm.ts";
 
 const TransportFeatures = {
   VERSION_1: 1n << 32n,
@@ -70,8 +70,8 @@ class Chain implements VirtqueueChain {
       // Device work may outlive the queue generation across an await. Keep
       // guest memory isolated until release proves the chain is still valid.
       return writable
-        ? { array: target.slice(), writable, address }
-        : { array: target.slice(), writable };
+        ? { array: clone_bytes(target), writable, address }
+        : { array: clone_bytes(target), writable };
     });
     this.#release = release;
   }

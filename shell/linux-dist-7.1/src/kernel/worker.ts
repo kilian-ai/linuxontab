@@ -17,6 +17,9 @@ import {
   program_maximum_pages,
   with_memory,
   fork_maximum_pages,
+  clone_bytes,
+  is_ios,
+  new_bytes,
   release_unused_memories,
   HALT_KERNEL,
   is_worker_halted,
@@ -201,6 +204,8 @@ function user_imports({
   set_force_child_copy: (force: boolean) => void;
 }): {
   context: UserContext | null;
+  fork_map(): number;
+  forget(): void;
   prepare(): void;
   imports: Imports["user"];
 } {
@@ -261,6 +266,11 @@ const NR_WASM_GET_ARGS = 245;
   }
   let call_entry = call_start;
   let replaced_memory = false;   // by exec; collected once the old program's frames are gone
+  // Stale stack slots can hide the old memory from that first collection, and a
+  // program that then sleeps never runs another. Collect again once the new
+  // program has used the stack for a while: at these system calls after exec.
+  const COLLECT_AT = [8, 64];
+  let calls_since_exec = Infinity;
 
   // LinuxOnTab fork state. pendingFork: set by the sentinel syscall while the
   // parent unwinds; forkRewind: this worker is a fork child that must rewind.
@@ -425,7 +435,7 @@ const NR_WASM_GET_ARGS = 245;
     if (!(table instanceof WebAssembly.Table)) return -ENOSYS;
     if (len === 0 || len > LOT_WASM_LOAD_MAX) return -EINVAL;
     if (ptr + len > context.memory.buffer.byteLength) return -EFAULT;
-    const bytes = new Uint8Array(context.memory.buffer, ptr, len).slice();
+    const bytes = clone_bytes(new Uint8Array(context.memory.buffer, ptr, len));
     let module: WebAssembly.Module;
     try { module = new WebAssembly.Module(bytes); } catch (_) { return -ENOEXEC; }
     for (const imp of WebAssembly.Module.imports(module)) {
@@ -465,6 +475,7 @@ const NR_WASM_GET_ARGS = 245;
       // This thread already exited in the kernel; user code that caught the
       // HALT_KERNEL unwind (catch (...), destructors) must not re-enter it.
       if (is_worker_halted()) throw HALT_KERNEL;
+      if (calls_since_exec < 64 && COLLECT_AT.includes(++calls_since_exec)) release_unused_memories();
       if (nr === NR_WASM_FORK || nr === NR_WASM_VFORK) return fork_sentinel(nr, arg0, arg1, arg2);
       if (nr === NR_LOT_WASM_LOAD) return lot_wasm_load(arg0 >>> 0, arg1 >>> 0);
       // Old-ABI fork: clone(SIGCHLD, 0). A real 7.1 clone always has its flags
@@ -573,6 +584,15 @@ const NR_WASM_GET_ARGS = 245;
       return context;
     },
     fork_map,
+    // The process has ended: nothing here may keep its memory.
+    forget() {
+      for (const old of [context, parent, pending]) if (old) drop_memory(old);
+      context = parent = pending = null;
+      instance = null;
+      pending_module_bytes = null;
+      forkScratch = null;
+      call_entry = () => {};
+    },
     prepare() {
       if (parent) instantiate(false);
     },
@@ -582,7 +602,7 @@ const NR_WASM_GET_ARGS = 245;
         pending_module_bytes = null;
         pending = null;
         try {
-          pending_module_bytes = with_memory(() => new Uint8Array(size >>> 0));
+          pending_module_bytes = with_memory(() => new_bytes(size >>> 0));
           return 0;
         } catch {
           return -12; // out of memory
@@ -638,7 +658,7 @@ const NR_WASM_GET_ARGS = 245;
           if (!has_siginfo_trampoline_abi(module)) {
             let patched: Uint8Array | null = null;
             try {
-              patched = export_stack_pointer(bytes, COMPAT_SP_EXPORT);
+              patched = with_memory(() => export_stack_pointer(bytes, COMPAT_SP_EXPORT));
             } catch {}
             if (patched) module = with_memory(() => new WebAssembly.Module(patched!));
           }
@@ -704,7 +724,7 @@ const NR_WASM_GET_ARGS = 245;
             call_entry();
           } catch (error) {
             if (error === HALT_USER) {
-              if (replaced_memory) { replaced_memory = false; release_unused_memories(); }
+              if (replaced_memory) { replaced_memory = false; if (is_ios) calls_since_exec = 0; release_unused_memories(); }
               continue;
             }
             if (error === HALT_KERNEL) throw error;
@@ -1124,9 +1144,38 @@ function start({
   try {
     instance.exports.__indirect_function_table.get(fn >>> 0)!(arg);
   } catch (error) {
-    if (error === HALT_KERNEL) return;
+    if (error === HALT_KERNEL) { if (is_ios) user_process.forget(); return; }
     throw error;
   }
+}
+
+// start() returns only when the process ends, and until then the event that
+// called it stays alive with everything it carries: the memory of the program
+// this process began as, long after exec replaced it. So start from a task
+// of its own, whose event carries nothing.
+function start_later(init: InitMessage): void {
+  if (!is_ios) { start(init); return; }   // only Safari keeps what the event carried
+  let held: InitMessage | null = init;
+  const task = new MessageChannel();
+  task.port1.onmessage = () => {
+    const taken = held!;
+    held = null;
+    task.port1.close();
+    try {
+      start(taken);
+    } finally {
+      leave();
+    }
+  };
+  task.port2.postMessage(0);
+}
+
+// Everything this process used is garbage by now. Collect it, then close.
+function leave(): void {
+  setTimeout(() => {
+    release_unused_memories();
+    platform.quit();
+  }, 0);
 }
 
 listen_endpoint(endpoint, {
@@ -1139,12 +1188,12 @@ listen_endpoint(endpoint, {
     if (message.type === "forwarded_init") {
       message.port.onmessage = ({ data }) => {
         message.port.close();
-        start(data as InitMessage);
+        start_later(data as InitMessage);
       };
       message.port.start();
       return;
     }
 
-    start(message);
+    start_later(message);
   },
 });

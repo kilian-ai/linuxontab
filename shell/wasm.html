@@ -219,6 +219,16 @@
      available on GitHub Pages. On first load the SW registers + reloads the
      page; subsequent loads go through the SW and get COOP/COEP headers. -->
 <script>
+// Safari on an iPhone has one 16 GB area for arrays and the memories of programs, and makes
+// arrays under 1 MB only in blocks it takes from parts of the area never used before. Linux
+// programs soon have used it all; then even the smallest array is refused, although gigabytes
+// are free again. Safari keeps the blocks it has, so have it take enough of them first.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && parent === window) {
+  const kept = []; try { for (const [kb, n] of [[8, 1000], [64, 400], [400, 120]]) for (let i = 0; i < n; i++) kept.push(new ArrayBuffer(kb * 1024)); } catch (_) {}
+  for (const b of kept) if (b.transfer) b.transfer(0);
+}
+</script>
+<script>
 (function () {
   if (typeof SharedArrayBuffer !== 'undefined') return; // already isolated
   if (!('serviceWorker' in navigator)) {
@@ -3592,6 +3602,12 @@ async function bootImageVersion(path) {
   } catch (_) { return null; }
 }
 
+// Safari on an iPhone, short of address space, refuses arrays of about 64 KB to
+// 1 MB while it still has plenty for larger ones. Then take part of a larger one.
+function lotBytes(n) {
+  try { return new Uint8Array(n); } catch (e) { if (n >= 1048576) throw e; return new Uint8Array(new ArrayBuffer(1048576), 0, n); }
+}
+
 // A browser gives one page about 4 GB of array memory, and podsontab.html has
 // every container in one page. So a container does not hold its mostly empty
 // disks as whole arrays: this one keeps only the 256 KiB pieces that were written.
@@ -3600,20 +3616,21 @@ class SparseBytes {
   each(off, len, f) { for (let p = 0; p < len;) { const i = Math.floor((off + p) / 262144), a = (off + p) % 262144, n = Math.min(262144 - a, len - p); f(i, a, n, p); p += n; } }
   // A copy, unlike an array's subarray: for reading only.
   subarray(from, to = this.length) {
-    const out = new Uint8Array(Math.max(0, Math.min(to, this.length) - from));
+    const out = lotBytes(Math.max(0, Math.min(to, this.length) - from));
     this.each(from, out.length, (i, a, n, p) => { const b = this.parts.get(i); if (b) out.set(b.subarray(a, a + n), p); });
     return out;
   }
   slice(from, to) { return this.subarray(from, to); }
   set(bytes, off = 0) {
     if (off < 0 || off + bytes.length > this.length) throw new RangeError('write past the end of the disk');
-    this.each(off, bytes.length, (i, a, n, p) => { let b = this.parts.get(i); if (!b) this.parts.set(i, b = new Uint8Array(262144)); b.set(bytes.subarray(p, p + n), a); });
+    this.each(off, bytes.length, (i, a, n, p) => { let b = this.parts.get(i); if (!b) this.parts.set(i, b = lotBytes(262144)); b.set(bytes.subarray(p, p + n), a); });
   }
   fill(v, from, to) { this.set(new Uint8Array(to - from).fill(v), from); }
 }
 // A read-only disk in a Blob, which the browser keeps outside the page's memory.
 function blobDisk(blob) {
-  const PIECE = 262144, KEEP = 192, cache = new Map(), load = async (i) => {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent), PIECE = ios ? 1048576 : 262144, KEEP = ios ? 48 : 192,   // see lotBytes
+     cache = new Map(), load = async (i) => {
     for (let t = 0; ; t++) try { return new Uint8Array(await blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer()); } catch (e) { if (t > 2) throw e; await new Promise((ok) => setTimeout(ok, 100 << t)); }
   };
   const piece = (i) => {

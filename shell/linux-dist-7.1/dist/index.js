@@ -504,6 +504,249 @@ var platform = getBuiltinModule && process ? node(getBuiltinModule, process) : w
 // src/kernel/plugin.ts
 var getMachinePlugin = Symbol("getMachinePlugin");
 
+// src/kernel/wasm.ts
+function allocate_shm() {
+  for (let pages = is_ios ? 2048 : 8192; pages >= 1024; pages /= 2) {
+    try {
+      return new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
+    } catch {
+    }
+  }
+  return void 0;
+}
+function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate = (descriptor) => new WebAssembly.Memory(descriptor)) {
+  let maximum_pages = preferred_maximum_pages;
+  for (; ; ) {
+    try {
+      return {
+        memory: allocate({
+          initial: initial_pages,
+          maximum: maximum_pages,
+          shared: true
+        }),
+        maximum_pages
+      };
+    } catch (error) {
+      const smaller_maximum = Math.max(initial_pages, Math.floor(maximum_pages / 2));
+      if (!(error instanceof RangeError) || smaller_maximum >= maximum_pages) {
+        throw error;
+      }
+      maximum_pages = smaller_maximum;
+    }
+  }
+}
+var user_agent = globalThis.navigator?.userAgent ?? "";
+var is_v8 = /Chrome|Node\.js/.test(user_agent);
+var is_ios = /iPhone|iPad|iPod/.test(user_agent);
+var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
+function hold_fast_memories() {
+  const held = [];
+  try {
+    while (is_ios && held.length < 2) held.push(new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true }));
+  } catch {
+  }
+  return held;
+}
+var tiny_module;
+function release_unused_memories() {
+  if (is_ios) {
+    for (let i = 0; i < 2; i++) {
+      try {
+        new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true });
+      } catch {
+      }
+    }
+    try {
+      tiny_module ??= new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+      for (let i = 0; i < 8; i++) {
+        new WebAssembly.Instance(tiny_module);
+        new SharedArrayBuffer(1);
+      }
+      new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true });
+    } catch {
+    }
+    return;
+  }
+  if (!is_v8) return;
+  try {
+    new ArrayBuffer(512 * 2 ** 20).transfer?.(0);
+  } catch {
+  }
+}
+function new_bytes(length) {
+  try {
+    return new Uint8Array(length);
+  } catch (error) {
+    if (length >= 2 ** 20) throw error;
+    return new Uint8Array(new ArrayBuffer(2 ** 20), 0, length);
+  }
+}
+function clone_bytes(source) {
+  try {
+    return source.slice();
+  } catch {
+    const copy = new_bytes(source.byteLength);
+    copy.set(source);
+    return copy;
+  }
+}
+function pause() {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  } catch {
+  }
+}
+function with_memory(make) {
+  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
+    try {
+      return make();
+    } catch (error) {
+      if (!(error instanceof RangeError) && !/memory/i.test(String(error))) throw error;
+      release_unused_memories();
+      pause();
+    }
+  }
+  return make();
+}
+var WASM_USER_MEMORY_NONE = 0;
+var WASM_USER_MEMORY_SHARE = 1;
+var WASM_USER_MEMORY_COPY = 2;
+var MachineTerminationReason = {
+  Clean: 0,
+  Panic: 1
+};
+function uncatchable_halt(label) {
+  const trap_module = with_memory(() => new Uint8Array([
+    0,
+    97,
+    115,
+    109,
+    1,
+    0,
+    0,
+    0,
+    1,
+    4,
+    1,
+    96,
+    0,
+    0,
+    3,
+    2,
+    1,
+    0,
+    7,
+    8,
+    1,
+    4,
+    116,
+    114,
+    97,
+    112,
+    0,
+    0,
+    10,
+    5,
+    1,
+    3,
+    0,
+    0,
+    11
+  ]));
+  try {
+    const trap = new WebAssembly.Instance(new WebAssembly.Module(trap_module)).exports.trap;
+    trap();
+  } catch (error) {
+    if (error instanceof Error) error.message = label;
+    return error;
+  }
+  return Symbol(label);
+}
+var HALT_KERNEL = uncatchable_halt("halt kernel");
+var worker_halted = false;
+function kernel_imports({
+  is_worker,
+  memory,
+  spawn_worker,
+  boot_console_write,
+  boot_console_close,
+  terminate_machine,
+  run_on_main,
+  get_user_context,
+  worker_exit
+}) {
+  return {
+    breakpoint: () => {
+      debugger;
+    },
+    halt_worker: () => {
+      if (!is_worker) throw new Error("Halt called in main thread");
+      worker_halted = true;
+      worker_exit();
+      if (!is_ios) platform.quit();
+      throw HALT_KERNEL;
+    },
+    terminate_machine: (reason) => {
+      if (!is_worker) {
+        throw new Error("Machine termination called in main thread");
+      }
+      worker_halted = true;
+      terminate_machine(reason);
+      throw HALT_KERNEL;
+    },
+    boot_console_write: (msg, len) => {
+      const address = msg >>> 0;
+      const length = len >>> 0;
+      boot_console_write(new Uint8Array(memory.buffer, address, length).slice().buffer);
+    },
+    boot_console_close,
+    return_address: (_level) => {
+      return 0;
+    },
+    get_now_nsec: () => {
+      return BigInt(Math.round((performance.now() + performance.timeOrigin) * 200)) * 5000n;
+    },
+    get_stacktrace: (buf, size) => {
+      const address = buf >>> 0;
+      const capacity = size >>> 0;
+      const trace = new TextEncoder().encode(new Error().stack?.split("\n").slice(5).join("\n"));
+      if (trace.byteLength > capacity && capacity >= 3) {
+        trace[capacity - 1] = 46;
+        trace[capacity - 2] = 46;
+        trace[capacity - 3] = 46;
+      }
+      new Uint8Array(memory.buffer).set(trace.subarray(0, capacity), address);
+    },
+    spawn_worker: (fn, arg, comm, comm_len, user_memory) => {
+      const comm_address = comm >>> 0;
+      const comm_length = comm_len >>> 0;
+      const name = new TextDecoder().decode(
+        new Uint8Array(memory.buffer, comm_address, comm_length).slice()
+        // copy to transfer to non-shared backing
+      );
+      let user = null;
+      let copy_user_memory = false;
+      if (user_memory !== WASM_USER_MEMORY_NONE) {
+        const context = get_user_context();
+        if (!context) return -22;
+        switch (user_memory) {
+          case WASM_USER_MEMORY_SHARE:
+            user = context;
+            break;
+          case WASM_USER_MEMORY_COPY:
+            user = context;
+            copy_user_memory = true;
+            break;
+          default:
+            return -22;
+        }
+      }
+      return spawn_worker(fn, arg, name, user, copy_user_memory);
+    },
+    run_on_main
+  };
+}
+
 // src/kernel/virtio/core.ts
 var TransportFeatures = {
   VERSION_1: 1n << 32n,
@@ -532,7 +775,7 @@ var Chain = class {
       const address = Number(descriptor.addr);
       const target = new Uint8Array(memory.buffer, address, descriptor.len);
       const writable = (descriptor.flags & DescriptorFlags.WRITE) !== 0;
-      return writable ? { array: target.slice(), writable, address } : { array: target.slice(), writable };
+      return writable ? { array: clone_bytes(target), writable, address } : { array: clone_bytes(target), writable };
     });
     this.#release = release;
   }
@@ -1200,188 +1443,6 @@ function read_wasm_memories(module) {
     }
   }
   return memories;
-}
-
-// src/kernel/wasm.ts
-function allocate_shm() {
-  for (let pages = is_ios ? 2048 : 8192; pages >= 1024; pages /= 2) {
-    try {
-      return new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true });
-    } catch {
-    }
-  }
-  return void 0;
-}
-function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate = (descriptor) => new WebAssembly.Memory(descriptor)) {
-  let maximum_pages = preferred_maximum_pages;
-  for (; ; ) {
-    try {
-      return {
-        memory: allocate({
-          initial: initial_pages,
-          maximum: maximum_pages,
-          shared: true
-        }),
-        maximum_pages
-      };
-    } catch (error) {
-      const smaller_maximum = Math.max(initial_pages, Math.floor(maximum_pages / 2));
-      if (!(error instanceof RangeError) || smaller_maximum >= maximum_pages) {
-        throw error;
-      }
-      maximum_pages = smaller_maximum;
-    }
-  }
-}
-var user_agent = globalThis.navigator?.userAgent ?? "";
-var is_v8 = /Chrome|Node\.js/.test(user_agent);
-var is_ios = /iPhone|iPad|iPod/.test(user_agent);
-var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
-function hold_fast_memories() {
-  const held = [];
-  try {
-    while (is_ios && held.length < 2) held.push(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }));
-  } catch {
-  }
-  return held;
-}
-var WASM_USER_MEMORY_NONE = 0;
-var WASM_USER_MEMORY_SHARE = 1;
-var WASM_USER_MEMORY_COPY = 2;
-var MachineTerminationReason = {
-  Clean: 0,
-  Panic: 1
-};
-function uncatchable_halt(label) {
-  const trap_module = new Uint8Array([
-    0,
-    97,
-    115,
-    109,
-    1,
-    0,
-    0,
-    0,
-    1,
-    4,
-    1,
-    96,
-    0,
-    0,
-    3,
-    2,
-    1,
-    0,
-    7,
-    8,
-    1,
-    4,
-    116,
-    114,
-    97,
-    112,
-    0,
-    0,
-    10,
-    5,
-    1,
-    3,
-    0,
-    0,
-    11
-  ]);
-  try {
-    const trap = new WebAssembly.Instance(new WebAssembly.Module(trap_module)).exports.trap;
-    trap();
-  } catch (error) {
-    if (error instanceof Error) error.message = label;
-    return error;
-  }
-  return Symbol(label);
-}
-var HALT_KERNEL = uncatchable_halt("halt kernel");
-var worker_halted = false;
-function kernel_imports({
-  is_worker,
-  memory,
-  spawn_worker,
-  boot_console_write,
-  boot_console_close,
-  terminate_machine,
-  run_on_main,
-  get_user_context,
-  worker_exit
-}) {
-  return {
-    breakpoint: () => {
-      debugger;
-    },
-    halt_worker: () => {
-      if (!is_worker) throw new Error("Halt called in main thread");
-      worker_halted = true;
-      worker_exit();
-      platform.quit();
-      throw HALT_KERNEL;
-    },
-    terminate_machine: (reason) => {
-      if (!is_worker) {
-        throw new Error("Machine termination called in main thread");
-      }
-      worker_halted = true;
-      terminate_machine(reason);
-      throw HALT_KERNEL;
-    },
-    boot_console_write: (msg, len) => {
-      const address = msg >>> 0;
-      const length = len >>> 0;
-      boot_console_write(new Uint8Array(memory.buffer, address, length).slice().buffer);
-    },
-    boot_console_close,
-    return_address: (_level) => {
-      return 0;
-    },
-    get_now_nsec: () => {
-      return BigInt(Math.round((performance.now() + performance.timeOrigin) * 200)) * 5000n;
-    },
-    get_stacktrace: (buf, size) => {
-      const address = buf >>> 0;
-      const capacity = size >>> 0;
-      const trace = new TextEncoder().encode(new Error().stack?.split("\n").slice(5).join("\n"));
-      if (trace.byteLength > capacity && capacity >= 3) {
-        trace[capacity - 1] = 46;
-        trace[capacity - 2] = 46;
-        trace[capacity - 3] = 46;
-      }
-      new Uint8Array(memory.buffer).set(trace.subarray(0, capacity), address);
-    },
-    spawn_worker: (fn, arg, comm, comm_len, user_memory) => {
-      const comm_address = comm >>> 0;
-      const comm_length = comm_len >>> 0;
-      const name = new TextDecoder().decode(
-        new Uint8Array(memory.buffer, comm_address, comm_length).slice()
-        // copy to transfer to non-shared backing
-      );
-      let user = null;
-      let copy_user_memory = false;
-      if (user_memory !== WASM_USER_MEMORY_NONE) {
-        const context = get_user_context();
-        if (!context) return -22;
-        switch (user_memory) {
-          case WASM_USER_MEMORY_SHARE:
-            user = context;
-            break;
-          case WASM_USER_MEMORY_COPY:
-            user = context;
-            copy_user_memory = true;
-            break;
-          default:
-            return -22;
-        }
-      }
-      return spawn_worker(fn, arg, name, user, copy_user_memory);
-    },
-    run_on_main
-  };
 }
 
 // src/kernel/virtio/block.ts

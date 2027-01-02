@@ -163,6 +163,16 @@
   </form>
 </dialog>
 
+<script>
+// Safari on an iPhone has one 16 GB area for arrays and the memories of programs, and makes
+// arrays under 1 MB only in blocks it takes from parts of the area never used before. Linux
+// programs soon have used it all; then even the smallest array is refused, although gigabytes
+// are free again. Safari keeps the blocks it has, so have it take enough of them first.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && parent === window) {
+  const kept = []; try { for (const [kb, n] of [[8, 1000], [64, 400], [400, 120]]) for (let i = 0; i < n; i++) kept.push(new ArrayBuffer(kb * 1024)); } catch (_) {}
+  for (const b of kept) if (b.transfer) b.transfer(0);
+}
+</script>
 <script src="./lot-oci.js"></script>
 <script src="./lot-compose.js"></script>
 <script src="./lot-volume.js"></script>

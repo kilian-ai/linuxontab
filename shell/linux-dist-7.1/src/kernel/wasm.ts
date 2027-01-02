@@ -112,7 +112,7 @@ export function allocate_shared_memory(
  */
 const user_agent = globalThis.navigator?.userAgent ?? "";
 const is_v8 = /Chrome|Node\.js/.test(user_agent);
-const is_ios = /iPhone|iPad|iPod/.test(user_agent);
+export const is_ios = /iPhone|iPad|iPod/.test(user_agent);
 const is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
 /*
  * Safari reserves a memory's maximum, in an area that all array buffers share:
@@ -143,23 +143,62 @@ export function fork_maximum_pages(maximum: number, pages: number): number {
  */
 export function hold_fast_memories(): WebAssembly.Memory[] {
   const held: WebAssembly.Memory[] = [];
-  try { while (is_ios && held.length < 2) held.push(new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true })); } catch { /* as it is */ }
+  try { while (is_ios && held.length < 2) held.push(new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true })); } catch { /* as it is */ }
   return held;
 }
+let tiny_module: WebAssembly.Module | undefined;
 export function release_unused_memories(): void {
   // Once its few 4 GiB areas are taken, Safari does a full collection before it makes any
-  // memory, so a tiny one will do. Two, in case the first still gets such an area.
+  // memory, so a small one will do (2 MiB: under 1 MiB is scarce, see new_bytes). Two, in case the first still gets such an area.
   // (Do not ask for a memory that cannot fit: that also collects, but other workers'
   // requests fail meanwhile. And large array buffers only start a quick collection, which
   // leaves older objects alone.)
   if (is_ios) {
     for (let i = 0; i < 2; i++) {
-      try { new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }); } catch { /* only the attempt matters */ }
+      try { new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true }); } catch { /* only the attempt matters */ }
     }
+    // That finds the garbage. Safari frees it when it next makes an object of the same kind,
+    // or in idle time, which a worker that waits inside the kernel never has. A memory is
+    // kept by its program's instance and by its buffer, so make a few of those as well.
+    try {
+      tiny_module ??= new WebAssembly.Module(new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+      for (let i = 0; i < 8; i++) { new WebAssembly.Instance(tiny_module); new SharedArrayBuffer(1); }
+      new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true });
+    } catch { /* as above */ }
     return;
   }
   if (!is_v8) return;
   try { (new ArrayBuffer(512 * 2 ** 20) as ArrayBuffer & { transfer?(n: number): ArrayBuffer }).transfer?.(0); } catch { /* only the attempt matters */ }
+}
+
+/*
+ * A new array. Safari on an iPhone, short of address space, refuses arrays of
+ * about 64 KB to 1 MB while it still has plenty for larger ones. Then take
+ * part of a larger one: the rest is never touched, so it costs nothing.
+ */
+export function new_bytes(length: number): Uint8Array<ArrayBuffer> {
+  try {
+    return new Uint8Array(length);
+  } catch (error) {
+    if (length >= 2 ** 20) throw error;
+    return new Uint8Array(new ArrayBuffer(2 ** 20), 0, length);
+  }
+}
+
+/* A copy of (possibly shared) memory. */
+export function clone_bytes(source: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBuffer> {
+  try {
+    return source.slice() as Uint8Array<ArrayBuffer>;   // in Chrome far faster than set()
+  } catch {
+    const copy = new_bytes(source.byteLength);
+    copy.set(source);
+    return copy;
+  }
+}
+
+/* A tenth of a second. Even the four bytes to wait on can be refused. */
+function pause(): void {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } catch { /* then without a pause */ }
 }
 
 /* Anything that needs memory in a worker: make room and try again for three seconds before giving up. */
@@ -170,7 +209,7 @@ export function with_memory<T>(make: () => T): T {
     } catch (error) {
       if (!(error instanceof RangeError) && !/memory/i.test(String(error))) throw error;
       release_unused_memories();
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      pause();
     }
   }
   return make();
@@ -181,13 +220,13 @@ export function allocate_user_memory(initial_pages: number, maximum_pages: numbe
   const wanted = maximum_pages;
   for (let i = 0; (is_v8 || is_webkit) && i < (is_ios ? 80 : 30); i++) {
     // An iPhone has room for about 20 programs of 192 MiB. When it is short, a program gets
-    // less, down to 96 MiB: most of them are small tools that end soon.
-    if (is_ios && i) maximum_pages = Math.min(wanted, Math.max(initial_pages + 256, i < 4 ? 2048 : 1536));
+    // less, down to 72 MiB (kx86 needs 66 to start anything): most are small tools that end soon.
+    if (is_ios && i) maximum_pages = Math.min(wanted, Math.max(initial_pages + 256, i < 4 ? 2048 : i < 12 ? 1536 : 1152));
     try {
       return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
     } catch {
       release_unused_memories();
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      pause();
     }
   }
   return allocate_shared_memory(initial_pages, maximum_pages);
@@ -323,10 +362,10 @@ export interface Imports {
  */
 export function uncatchable_halt(label: string): unknown {
   // (module (func (export "trap") unreachable))
-  const trap_module = new Uint8Array([
+  const trap_module = with_memory(() => new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x04, 0x01, 0x60, 0x00, 0x00, 0x03, 0x02, 0x01,
     0x00, 0x07, 0x08, 0x01, 0x04, 0x74, 0x72, 0x61, 0x70, 0x00, 0x00, 0x0a, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0b,
-  ]);
+  ]));
   try {
     const trap = new WebAssembly.Instance(new WebAssembly.Module(trap_module)).exports.trap as () => void;
     trap();
@@ -383,7 +422,9 @@ export function kernel_imports({
       // Messages posted after platform.quit() are not guaranteed to arrive.
       worker_halted = true;
       worker_exit();
-      platform.quit();
+      // Safari often keeps what a worker still held if it closes from within its
+      // last call. There start_later() closes it, from an empty stack.
+      if (!is_ios) platform.quit();
       throw HALT_KERNEL;
     },
     terminate_machine: (reason) => {

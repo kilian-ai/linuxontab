@@ -108,6 +108,283 @@ var process = globalThis.process;
 var getBuiltinModule = process?.getBuiltinModule;
 var platform = getBuiltinModule && process ? node(getBuiltinModule, process) : web;
 
+// src/kernel/wasm.ts
+var supported_user_module_imports = /* @__PURE__ */ new Set([
+  "env\0memory\0memory",
+  "linux\0syscall\0function",
+  "linux\0get_thread_area\0function",
+  "linux\0copy_siginfo\0function",
+  // LinuxOnTab: binaries built against the pre-7.1 ABI (all shipped packages)
+  // fetch their argv/envp through these two host imports; see the compat
+  // shims in worker.ts.
+  "linux\0get_args_length\0function",
+  "linux\0get_args\0function"
+]);
+function user_module_imports_supported(module) {
+  return WebAssembly.Module.imports(module).every(
+    ({ module: module2, name, kind }) => supported_user_module_imports.has(`${module2}\0${name}\0${kind}`) || // LinuxOnTab: WALI (Rust) modules import wali.SYS_* plus env.* hooks that
+    // the wali bridge supplies at instantiation (a missing one fails loudly).
+    kind === "function" && (module2 === "wali" || module2 === "env") || // LinuxOnTab: WASI preview1 modules (GOOS=wasip1 Go); src/lot/wasi-bridge.js.
+    kind === "function" && module2 === "wasi_snapshot_preview1"
+  );
+}
+function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate = (descriptor) => new WebAssembly.Memory(descriptor)) {
+  let maximum_pages = preferred_maximum_pages;
+  for (; ; ) {
+    try {
+      return {
+        memory: allocate({
+          initial: initial_pages,
+          maximum: maximum_pages,
+          shared: true
+        }),
+        maximum_pages
+      };
+    } catch (error) {
+      const smaller_maximum = Math.max(initial_pages, Math.floor(maximum_pages / 2));
+      if (!(error instanceof RangeError) || smaller_maximum >= maximum_pages) {
+        throw error;
+      }
+      maximum_pages = smaller_maximum;
+    }
+  }
+}
+var user_agent = globalThis.navigator?.userAgent ?? "";
+var is_v8 = /Chrome|Node\.js/.test(user_agent);
+var is_ios = /iPhone|iPad|iPod/.test(user_agent);
+var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
+var USER_MEMORY_DEFAULT_MIN_PAGES = is_ios ? 256 : 2048;
+var USER_MEMORY_HOST_MAX_PAGES = is_ios ? 3072 : is_webkit ? 16384 : 65536;
+function program_maximum_pages(maximum, program_bytes) {
+  return is_ios && program_bytes < 3 * 2 ** 20 ? Math.min(maximum, 1024) : maximum;
+}
+function fork_maximum_pages(maximum, pages) {
+  return is_ios ? Math.min(maximum, Math.max(1536, pages + 512)) : maximum;
+}
+var tiny_module;
+function release_unused_memories() {
+  if (is_ios) {
+    for (let i = 0; i < 2; i++) {
+      try {
+        new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true });
+      } catch {
+      }
+    }
+    try {
+      tiny_module ??= new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+      for (let i = 0; i < 8; i++) {
+        new WebAssembly.Instance(tiny_module);
+        new SharedArrayBuffer(1);
+      }
+      new WebAssembly.Memory({ initial: 1, maximum: 32, shared: true });
+    } catch {
+    }
+    return;
+  }
+  if (!is_v8) return;
+  try {
+    new ArrayBuffer(512 * 2 ** 20).transfer?.(0);
+  } catch {
+  }
+}
+function new_bytes(length) {
+  try {
+    return new Uint8Array(length);
+  } catch (error) {
+    if (length >= 2 ** 20) throw error;
+    return new Uint8Array(new ArrayBuffer(2 ** 20), 0, length);
+  }
+}
+function clone_bytes(source) {
+  try {
+    return source.slice();
+  } catch {
+    const copy = new_bytes(source.byteLength);
+    copy.set(source);
+    return copy;
+  }
+}
+function pause() {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  } catch {
+  }
+}
+function with_memory(make) {
+  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
+    try {
+      return make();
+    } catch (error) {
+      if (!(error instanceof RangeError) && !/memory/i.test(String(error))) throw error;
+      release_unused_memories();
+      pause();
+    }
+  }
+  return make();
+}
+function allocate_user_memory(initial_pages, maximum_pages) {
+  const wanted = maximum_pages;
+  for (let i = 0; (is_v8 || is_webkit) && i < (is_ios ? 80 : 30); i++) {
+    if (is_ios && i) maximum_pages = Math.min(wanted, Math.max(initial_pages + 256, i < 4 ? 2048 : i < 12 ? 1536 : 1152));
+    try {
+      return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
+    } catch {
+      release_unused_memories();
+      pause();
+    }
+  }
+  return allocate_shared_memory(initial_pages, maximum_pages);
+}
+function memory_bytes(memory, address, length) {
+  try {
+    const buffer = memory.buffer;
+    const view_length = length ?? buffer.byteLength - address;
+    if (!Number.isSafeInteger(address) || !Number.isSafeInteger(view_length) || address < 0 || view_length < 0 || view_length > buffer.byteLength || address > buffer.byteLength - view_length) {
+      return null;
+    }
+    return new Uint8Array(buffer, address, view_length);
+  } catch {
+    return null;
+  }
+}
+var WASM_USER_MEMORY_NONE = 0;
+var WASM_USER_MEMORY_SHARE = 1;
+var WASM_USER_MEMORY_COPY = 2;
+function uncatchable_halt(label) {
+  const trap_module = with_memory(() => new Uint8Array([
+    0,
+    97,
+    115,
+    109,
+    1,
+    0,
+    0,
+    0,
+    1,
+    4,
+    1,
+    96,
+    0,
+    0,
+    3,
+    2,
+    1,
+    0,
+    7,
+    8,
+    1,
+    4,
+    116,
+    114,
+    97,
+    112,
+    0,
+    0,
+    10,
+    5,
+    1,
+    3,
+    0,
+    0,
+    11
+  ]));
+  try {
+    const trap = new WebAssembly.Instance(new WebAssembly.Module(trap_module)).exports.trap;
+    trap();
+  } catch (error) {
+    if (error instanceof Error) error.message = label;
+    return error;
+  }
+  return Symbol(label);
+}
+var HALT_KERNEL = uncatchable_halt("halt kernel");
+var worker_halted = false;
+function is_worker_halted() {
+  return worker_halted;
+}
+function kernel_imports({
+  is_worker,
+  memory,
+  spawn_worker,
+  boot_console_write,
+  boot_console_close,
+  terminate_machine,
+  run_on_main,
+  get_user_context,
+  worker_exit
+}) {
+  return {
+    breakpoint: () => {
+      debugger;
+    },
+    halt_worker: () => {
+      if (!is_worker) throw new Error("Halt called in main thread");
+      worker_halted = true;
+      worker_exit();
+      if (!is_ios) platform.quit();
+      throw HALT_KERNEL;
+    },
+    terminate_machine: (reason) => {
+      if (!is_worker) {
+        throw new Error("Machine termination called in main thread");
+      }
+      worker_halted = true;
+      terminate_machine(reason);
+      throw HALT_KERNEL;
+    },
+    boot_console_write: (msg, len) => {
+      const address = msg >>> 0;
+      const length = len >>> 0;
+      boot_console_write(new Uint8Array(memory.buffer, address, length).slice().buffer);
+    },
+    boot_console_close,
+    return_address: (_level) => {
+      return 0;
+    },
+    get_now_nsec: () => {
+      return BigInt(Math.round((performance.now() + performance.timeOrigin) * 200)) * 5000n;
+    },
+    get_stacktrace: (buf, size) => {
+      const address = buf >>> 0;
+      const capacity = size >>> 0;
+      const trace = new TextEncoder().encode(new Error().stack?.split("\n").slice(5).join("\n"));
+      if (trace.byteLength > capacity && capacity >= 3) {
+        trace[capacity - 1] = 46;
+        trace[capacity - 2] = 46;
+        trace[capacity - 3] = 46;
+      }
+      new Uint8Array(memory.buffer).set(trace.subarray(0, capacity), address);
+    },
+    spawn_worker: (fn, arg, comm, comm_len, user_memory) => {
+      const comm_address = comm >>> 0;
+      const comm_length = comm_len >>> 0;
+      const name = new TextDecoder().decode(
+        new Uint8Array(memory.buffer, comm_address, comm_length).slice()
+        // copy to transfer to non-shared backing
+      );
+      let user = null;
+      let copy_user_memory = false;
+      if (user_memory !== WASM_USER_MEMORY_NONE) {
+        const context = get_user_context();
+        if (!context) return -22;
+        switch (user_memory) {
+          case WASM_USER_MEMORY_SHARE:
+            user = context;
+            break;
+          case WASM_USER_MEMORY_COPY:
+            user = context;
+            copy_user_memory = true;
+            break;
+          default:
+            return -22;
+        }
+      }
+      return spawn_worker(fn, arg, name, user, copy_user_memory);
+    },
+    run_on_main
+  };
+}
+
 // src/kernel/wasm_binary.ts
 var WasmParseError = class extends Error {
   constructor(message, offset) {
@@ -397,7 +674,7 @@ function export_stack_pointer(module, name) {
     // index 0: __stack_pointer
   ];
   const header = [7, ...leb_u32(new_body.length)];
-  const out = new Uint8Array(module.length - (exports.end - exports.start) + header.length + new_body.length);
+  const out = new_bytes(module.length - (exports.end - exports.start) + header.length + new_body.length);
   out.set(module.subarray(0, exports.start), 0);
   out.set(header, exports.start);
   out.set(new_body, exports.start + header.length);
@@ -1646,250 +1923,6 @@ function makeWasiImports({ memory, kernel, syscall, log }) {
   return { wasi_snapshot_preview1: wasi };
 }
 
-// src/kernel/wasm.ts
-var supported_user_module_imports = /* @__PURE__ */ new Set([
-  "env\0memory\0memory",
-  "linux\0syscall\0function",
-  "linux\0get_thread_area\0function",
-  "linux\0copy_siginfo\0function",
-  // LinuxOnTab: binaries built against the pre-7.1 ABI (all shipped packages)
-  // fetch their argv/envp through these two host imports; see the compat
-  // shims in worker.ts.
-  "linux\0get_args_length\0function",
-  "linux\0get_args\0function"
-]);
-function user_module_imports_supported(module) {
-  return WebAssembly.Module.imports(module).every(
-    ({ module: module2, name, kind }) => supported_user_module_imports.has(`${module2}\0${name}\0${kind}`) || // LinuxOnTab: WALI (Rust) modules import wali.SYS_* plus env.* hooks that
-    // the wali bridge supplies at instantiation (a missing one fails loudly).
-    kind === "function" && (module2 === "wali" || module2 === "env") || // LinuxOnTab: WASI preview1 modules (GOOS=wasip1 Go); src/lot/wasi-bridge.js.
-    kind === "function" && module2 === "wasi_snapshot_preview1"
-  );
-}
-function allocate_shared_memory(initial_pages, preferred_maximum_pages, allocate = (descriptor) => new WebAssembly.Memory(descriptor)) {
-  let maximum_pages = preferred_maximum_pages;
-  for (; ; ) {
-    try {
-      return {
-        memory: allocate({
-          initial: initial_pages,
-          maximum: maximum_pages,
-          shared: true
-        }),
-        maximum_pages
-      };
-    } catch (error) {
-      const smaller_maximum = Math.max(initial_pages, Math.floor(maximum_pages / 2));
-      if (!(error instanceof RangeError) || smaller_maximum >= maximum_pages) {
-        throw error;
-      }
-      maximum_pages = smaller_maximum;
-    }
-  }
-}
-var user_agent = globalThis.navigator?.userAgent ?? "";
-var is_v8 = /Chrome|Node\.js/.test(user_agent);
-var is_ios = /iPhone|iPad|iPod/.test(user_agent);
-var is_webkit = !is_v8 && /AppleWebKit/.test(user_agent);
-var USER_MEMORY_DEFAULT_MIN_PAGES = is_ios ? 256 : 2048;
-var USER_MEMORY_HOST_MAX_PAGES = is_ios ? 3072 : is_webkit ? 16384 : 65536;
-function program_maximum_pages(maximum, program_bytes) {
-  return is_ios && program_bytes < 3 * 2 ** 20 ? Math.min(maximum, 1024) : maximum;
-}
-function fork_maximum_pages(maximum, pages) {
-  return is_ios ? Math.min(maximum, Math.max(1536, pages + 512)) : maximum;
-}
-function release_unused_memories() {
-  if (is_ios) {
-    for (let i = 0; i < 2; i++) {
-      try {
-        new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
-      } catch {
-      }
-    }
-    return;
-  }
-  if (!is_v8) return;
-  try {
-    new ArrayBuffer(512 * 2 ** 20).transfer?.(0);
-  } catch {
-  }
-}
-function with_memory(make) {
-  for (let i = 0; (is_v8 || is_webkit) && i < 30; i++) {
-    try {
-      return make();
-    } catch (error) {
-      if (!(error instanceof RangeError) && !/memory/i.test(String(error))) throw error;
-      release_unused_memories();
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    }
-  }
-  return make();
-}
-function allocate_user_memory(initial_pages, maximum_pages) {
-  const wanted = maximum_pages;
-  for (let i = 0; (is_v8 || is_webkit) && i < (is_ios ? 80 : 30); i++) {
-    if (is_ios && i) maximum_pages = Math.min(wanted, Math.max(initial_pages + 256, i < 4 ? 2048 : 1536));
-    try {
-      return { memory: new WebAssembly.Memory({ initial: initial_pages, maximum: maximum_pages, shared: true }), maximum_pages };
-    } catch {
-      release_unused_memories();
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    }
-  }
-  return allocate_shared_memory(initial_pages, maximum_pages);
-}
-function memory_bytes(memory, address, length) {
-  try {
-    const buffer = memory.buffer;
-    const view_length = length ?? buffer.byteLength - address;
-    if (!Number.isSafeInteger(address) || !Number.isSafeInteger(view_length) || address < 0 || view_length < 0 || view_length > buffer.byteLength || address > buffer.byteLength - view_length) {
-      return null;
-    }
-    return new Uint8Array(buffer, address, view_length);
-  } catch {
-    return null;
-  }
-}
-var WASM_USER_MEMORY_NONE = 0;
-var WASM_USER_MEMORY_SHARE = 1;
-var WASM_USER_MEMORY_COPY = 2;
-function uncatchable_halt(label) {
-  const trap_module = new Uint8Array([
-    0,
-    97,
-    115,
-    109,
-    1,
-    0,
-    0,
-    0,
-    1,
-    4,
-    1,
-    96,
-    0,
-    0,
-    3,
-    2,
-    1,
-    0,
-    7,
-    8,
-    1,
-    4,
-    116,
-    114,
-    97,
-    112,
-    0,
-    0,
-    10,
-    5,
-    1,
-    3,
-    0,
-    0,
-    11
-  ]);
-  try {
-    const trap = new WebAssembly.Instance(new WebAssembly.Module(trap_module)).exports.trap;
-    trap();
-  } catch (error) {
-    if (error instanceof Error) error.message = label;
-    return error;
-  }
-  return Symbol(label);
-}
-var HALT_KERNEL = uncatchable_halt("halt kernel");
-var worker_halted = false;
-function is_worker_halted() {
-  return worker_halted;
-}
-function kernel_imports({
-  is_worker,
-  memory,
-  spawn_worker,
-  boot_console_write,
-  boot_console_close,
-  terminate_machine,
-  run_on_main,
-  get_user_context,
-  worker_exit
-}) {
-  return {
-    breakpoint: () => {
-      debugger;
-    },
-    halt_worker: () => {
-      if (!is_worker) throw new Error("Halt called in main thread");
-      worker_halted = true;
-      worker_exit();
-      platform.quit();
-      throw HALT_KERNEL;
-    },
-    terminate_machine: (reason) => {
-      if (!is_worker) {
-        throw new Error("Machine termination called in main thread");
-      }
-      worker_halted = true;
-      terminate_machine(reason);
-      throw HALT_KERNEL;
-    },
-    boot_console_write: (msg, len) => {
-      const address = msg >>> 0;
-      const length = len >>> 0;
-      boot_console_write(new Uint8Array(memory.buffer, address, length).slice().buffer);
-    },
-    boot_console_close,
-    return_address: (_level) => {
-      return 0;
-    },
-    get_now_nsec: () => {
-      return BigInt(Math.round((performance.now() + performance.timeOrigin) * 200)) * 5000n;
-    },
-    get_stacktrace: (buf, size) => {
-      const address = buf >>> 0;
-      const capacity = size >>> 0;
-      const trace = new TextEncoder().encode(new Error().stack?.split("\n").slice(5).join("\n"));
-      if (trace.byteLength > capacity && capacity >= 3) {
-        trace[capacity - 1] = 46;
-        trace[capacity - 2] = 46;
-        trace[capacity - 3] = 46;
-      }
-      new Uint8Array(memory.buffer).set(trace.subarray(0, capacity), address);
-    },
-    spawn_worker: (fn, arg, comm, comm_len, user_memory) => {
-      const comm_address = comm >>> 0;
-      const comm_length = comm_len >>> 0;
-      const name = new TextDecoder().decode(
-        new Uint8Array(memory.buffer, comm_address, comm_length).slice()
-        // copy to transfer to non-shared backing
-      );
-      let user = null;
-      let copy_user_memory = false;
-      if (user_memory !== WASM_USER_MEMORY_NONE) {
-        const context = get_user_context();
-        if (!context) return -22;
-        switch (user_memory) {
-          case WASM_USER_MEMORY_SHARE:
-            user = context;
-            break;
-          case WASM_USER_MEMORY_COPY:
-            user = context;
-            copy_user_memory = true;
-            break;
-          default:
-            return -22;
-        }
-      }
-      return spawn_worker(fn, arg, name, user, copy_user_memory);
-    },
-    run_on_main
-  };
-}
-
 // src/kernel/worker.ts
 var unavailable = () => {
   throw new Error("not available on worker thread");
@@ -1983,6 +2016,8 @@ function user_imports({
   }
   let call_entry = call_start;
   let replaced_memory = false;
+  const COLLECT_AT = [8, 64];
+  let calls_since_exec = Infinity;
   let pendingFork = null;
   const spGlobal = () => {
     const g = instance?.exports?.__stack_pointer;
@@ -2105,7 +2140,7 @@ function user_imports({
     if (!(table instanceof WebAssembly.Table)) return -ENOSYS;
     if (len === 0 || len > LOT_WASM_LOAD_MAX) return -EINVAL;
     if (ptr + len > context.memory.buffer.byteLength) return -EFAULT;
-    const bytes = new Uint8Array(context.memory.buffer, ptr, len).slice();
+    const bytes = clone_bytes(new Uint8Array(context.memory.buffer, ptr, len));
     let module;
     try {
       module = new WebAssembly.Module(bytes);
@@ -2139,6 +2174,7 @@ function user_imports({
     const kernel_instance = get_kernel_instance();
     const linux_syscall = (nr, arg0, arg1, arg2, arg3, arg4, arg5) => {
       if (is_worker_halted()) throw HALT_KERNEL;
+      if (calls_since_exec < 64 && COLLECT_AT.includes(++calls_since_exec)) release_unused_memories();
       if (nr === NR_WASM_FORK || nr === NR_WASM_VFORK) return fork_sentinel(nr, arg0, arg1, arg2);
       if (nr === NR_LOT_WASM_LOAD) return lot_wasm_load(arg0 >>> 0, arg1 >>> 0);
       if (nr === NR_CLONE && arg0 === SIGCHLD && arg1 === 0 && arg2 === 0 && asyncify()?.asyncify_get_state) return raw_clone_fork();
@@ -2217,6 +2253,16 @@ function user_imports({
       return context;
     },
     fork_map,
+    // The process has ended: nothing here may keep its memory.
+    forget() {
+      for (const old of [context, parent, pending]) if (old) drop_memory(old);
+      context = parent = pending = null;
+      instance = null;
+      pending_module_bytes = null;
+      forkScratch = null;
+      call_entry = () => {
+      };
+    },
     prepare() {
       if (parent) instantiate(false);
     },
@@ -2226,7 +2272,7 @@ function user_imports({
         pending_module_bytes = null;
         pending = null;
         try {
-          pending_module_bytes = with_memory(() => new Uint8Array(size >>> 0));
+          pending_module_bytes = with_memory(() => new_bytes(size >>> 0));
           return 0;
         } catch {
           return -12;
@@ -2265,7 +2311,7 @@ function user_imports({
           if (!has_siginfo_trampoline_abi(module)) {
             let patched = null;
             try {
-              patched = export_stack_pointer(bytes, COMPAT_SP_EXPORT);
+              patched = with_memory(() => export_stack_pointer(bytes, COMPAT_SP_EXPORT));
             } catch {
             }
             if (patched) module = with_memory(() => new WebAssembly.Module(patched));
@@ -2309,6 +2355,7 @@ function user_imports({
             if (error === HALT_USER) {
               if (replaced_memory) {
                 replaced_memory = false;
+                if (is_ios) calls_since_exec = 0;
                 release_unused_memories();
               }
               continue;
@@ -2679,9 +2726,37 @@ function start({
   try {
     instance.exports.__indirect_function_table.get(fn >>> 0)(arg);
   } catch (error) {
-    if (error === HALT_KERNEL) return;
+    if (error === HALT_KERNEL) {
+      if (is_ios) user_process.forget();
+      return;
+    }
     throw error;
   }
+}
+function start_later(init) {
+  if (!is_ios) {
+    start(init);
+    return;
+  }
+  let held = init;
+  const task = new MessageChannel();
+  task.port1.onmessage = () => {
+    const taken = held;
+    held = null;
+    task.port1.close();
+    try {
+      start(taken);
+    } finally {
+      leave();
+    }
+  };
+  task.port2.postMessage(0);
+}
+function leave() {
+  setTimeout(() => {
+    release_unused_memories();
+    platform.quit();
+  }, 0);
 }
 listen_endpoint(endpoint, {
   message(raw) {
@@ -2689,11 +2764,11 @@ listen_endpoint(endpoint, {
     if (message.type === "forwarded_init") {
       message.port.onmessage = ({ data }) => {
         message.port.close();
-        start(data);
+        start_later(data);
       };
       message.port.start();
       return;
     }
-    start(message);
+    start_later(message);
   }
 });
